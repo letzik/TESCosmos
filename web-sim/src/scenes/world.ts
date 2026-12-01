@@ -1,26 +1,18 @@
 // One Three.js scene serves both spaces: a full-screen background pass (Space A cosmos with
-// lensing, or the Space B sky with its zenith portal) and the shared portal terrain. Rendering is
-// camera-relative: the camera stays at the origin and only rotates.
+// lensing, or the Space B day/night sky) and the shared portal terrain. Rendering is
+// camera-relative: the camera stays at the origin and only rotates. The Mundus star system
+// (cosmos/mundus.ts) is placed per frame in Julianos-local coordinates, turning with its day.
 
 import * as THREE from 'three';
 import type { Cosmology } from '../math/cosmology';
 import { SUN_NOON } from '../math/daycycle';
-import type { Vec3 } from '../math/vec';
+import { BODIES, FIRMAMENT_RADIUS, JULIANOS, MAGNUS, localToMundusMatrix, serpentStars, toLocal } from '../cosmos/mundus';
+import { STAR_TEX_GAIN, bakeConstellationTexture } from '../cosmos/starChart';
+import { type Vec3, normalize, sub } from '../math/vec';
 import type { GeoTextures } from '../terrain/geoTextures';
 import { createPortalTerrain } from '../terrain/portalTerrain';
 
-export interface CelestialBody {
-  readonly name: string;
-  readonly position: Vec3;
-  readonly radius: number;
-}
-
-const NIRN: CelestialBody = { name: 'Nirn', position: [-26000, 9000, -38000], radius: 5200 };
-export const BODIES: readonly CelestialBody[] = [
-  NIRN,
-  { name: 'Masser', position: [NIRN.position[0] + 7000, NIRN.position[1] + 2500, NIRN.position[2] + 9000], radius: 900 },
-  { name: 'Secunda', position: [NIRN.position[0] - 5000, NIRN.position[1] + 4000, NIRN.position[2] + 8000], radius: 420 },
-];
+const STYLE_CODE = { nirn: 0, deadMoon: 1, planet: 2 } as const;
 
 export const m3 = (m: readonly number[]) => new THREE.Matrix3().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
 
@@ -53,13 +45,17 @@ export class World {
       uTanHalfFov: { value: 1 },
       uAspect: { value: 1 },
       uPixelAngle: { value: 0.001 },
-      uNirnPos: { value: new THREE.Vector3(...BODIES[0].position) },
-      uNirnR: { value: BODIES[0].radius },
-      uMasserPos: { value: new THREE.Vector3(...BODIES[1].position) },
-      uMasserR: { value: BODIES[1].radius },
-      uSecundaPos: { value: new THREE.Vector3(...BODIES[2].position) },
-      uSecundaR: { value: BODIES[2].radius },
+      uSkyRot: { value: new THREE.Matrix3() },
+      uJulianosM: { value: new THREE.Vector3(...JULIANOS) },
+      uFirmamentR: { value: FIRMAMENT_RADIUS },
+      uStarTex: { value: bakeConstellationTexture() },
+      uStarTexGain: { value: STAR_TEX_GAIN },
       uMoonSpin: { value: 0 },
+      uBodyPR: { value: BODIES.map(() => new THREE.Vector4()) },
+      uBodyC1: { value: BODIES.map((b) => new THREE.Vector4(...b.color, STYLE_CODE[b.style])) },
+      uBodyC2: { value: BODIES.map((b) => new THREE.Vector3(...b.color2)) },
+      uBodySun: { value: BODIES.map(() => new THREE.Vector3()) },
+      uSerpent: { value: Array.from({ length: 7 }, () => new THREE.Vector3()) },
     };
 
     const tri = new THREE.BufferGeometry();
@@ -88,10 +84,28 @@ export class World {
     });
   }
 
-  /** Sun direction (Space A) and lunar decay spin for this frame. */
-  setSky(sun: Vec3, moonSpin: number): void {
-    this.shared.uSunA.value.set(...sun);
-    this.shared.uMoonSpin.value = moonSpin;
+  /**
+   * Places the Mundus system for a time of day: Julianos's spin turns the firmament (stars and
+   * Magnus) and the bodies into Julianos-local coordinates.
+   */
+  setSky(hours: number, totalHours: number, moonSpin: number): void {
+    const s = this.shared;
+    s.uSkyRot.value.copy(m3(localToMundusMatrix(hours)));
+    const magnus = toLocal(MAGNUS, hours);
+    s.uSunA.value.set(...normalize(magnus));
+    s.uMoonSpin.value = moonSpin;
+    BODIES.forEach((b, i) => {
+      const p = toLocal(b.position, hours);
+      s.uBodyPR.value[i].set(p[0], p[1], p[2], b.radius);
+      s.uBodySun.value[i].set(...normalize(sub(magnus, p)));
+    });
+    serpentStars(totalHours).forEach((d, i) => s.uSerpent.value[i].set(...d));
+  }
+
+  /** Julianos-local position of a body at a time of day. */
+  static bodyLocal(name: string, hours: number): Vec3 | null {
+    const b = BODIES.find((x) => x.name === name);
+    return b ? toLocal(b.position, hours) : null;
   }
 
   /** Camera orientation and the per-frame camera uniforms. */

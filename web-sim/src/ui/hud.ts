@@ -60,7 +60,7 @@ export class Hud {
           </select>
         </div>
         <label class="auto"><input type="checkbox" id="auto" /> auto-traverse</label>
-        <p class="help">Click to fly · WASD · Space / C (Ctrl) up-down · Shift boost · Q/E roll · wheel speed · 1–${bookmarks.length} bookmarks · [ ] time · P pause</p>
+        <p class="help">Click to fly · WASD · Space / C (Ctrl) up-down · Shift boost · Q/E roll · wheel speed · 1–${bookmarks.length} bookmarks · [ ] time · P pause · K star chart</p>
       </details>
       <div id="bookmarks" class="dock"></div>
       <div id="flash"></div>
