@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Aurbis · M1 Geography</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #05070d;
+        --fg: #dfe7f5;
+        --muted: #8a97ad;
+        --panel: rgba(10, 14, 24, 0.78);
+        --line: rgba(143, 184, 255, 0.25);
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; overflow: hidden; }
+      #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+      #panes { position: fixed; inset: 0; display: grid; grid-template-columns: 1fr 1fr; }
+      @media (orientation: portrait) { #panes { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+      .pane { position: relative; border: 1px solid var(--line); touch-action: none; }
+      .pane .label { position: absolute; top: 10px; left: 12px; pointer-events: none; font-weight: 600; letter-spacing: 0.02em; }
+      .pane .label small { display: block; font-weight: 400; color: var(--muted); }
+      #hud { position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100% - 24px);
+             background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; backdrop-filter: blur(6px); }
+      #landmarks { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+      #landmarks button { --swatch: #8fb8ff; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; cursor: pointer; font: inherit; }
+      #landmarks button::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); margin-right: 6px; }
+      #landmarks button:hover { border-color: var(--swatch); }
+      #meta { display: flex; gap: 12px; align-items: center; justify-content: center; margin-top: 6px; color: var(--muted); font-size: 11px; flex-wrap: wrap; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="panes">
+      <div class="pane" id="pane-a"><div class="label">Space A · Mundus<small>Φ⁻¹ image of the plane: the globe</small></div></div>
+      <div class="pane" id="pane-b"><div class="label">Space B · Planetary plane<small>canonical geography · grid = sky plane</small></div></div>
+    </div>
+    <div id="hud">
+      <div id="landmarks"></div>
+      <div id="meta">
+        <label><input type="checkbox" id="overlays" checked /> coastline · pins · sky grid</label>
+        <span id="stats"></span>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
