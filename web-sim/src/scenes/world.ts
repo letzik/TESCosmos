@@ -7,8 +7,11 @@ import * as THREE from 'three';
 import type { Cosmology } from '../math/cosmology';
 import { SUN_NOON } from '../math/daycycle';
 import { BODIES, FIRMAMENT_RADIUS, JULIANOS, MAGNUS, localToMundusMatrix, serpentStars, toLocal } from '../cosmos/mundus';
+import { type CatalogueStar, holeOf } from '../cosmos/catalogue';
 import { STAR_TEX_GAIN, bakeConstellationTexture } from '../cosmos/starChart';
-import { type Vec3, normalize, sub } from '../math/vec';
+import { type Vec3, length, normalize, sub } from '../math/vec';
+
+export const HOLE_COUNT = 16;
 import type { GeoTextures } from '../terrain/geoTextures';
 import { createPortalTerrain } from '../terrain/portalTerrain';
 
@@ -56,6 +59,12 @@ export class World {
       uBodyC2: { value: BODIES.map((b) => new THREE.Vector3(...b.color2)) },
       uBodySun: { value: BODIES.map(() => new THREE.Vector3()) },
       uSerpent: { value: Array.from({ length: 7 }, () => new THREE.Vector3()) },
+      uSkyOriginM: { value: new THREE.Vector3() },
+      uSkyQ: { value: 1 },
+      uWallVis: { value: 0 },
+      uTime: { value: 0 },
+      uHole: { value: Array.from({ length: HOLE_COUNT }, () => new THREE.Vector4()) },
+      uHoleCol: { value: Array.from({ length: HOLE_COUNT }, () => new THREE.Vector4()) },
     };
 
     const tri = new THREE.BufferGeometry();
@@ -100,6 +109,31 @@ export class World {
       s.uBodySun.value[i].set(...normalize(sub(magnus, p)));
     });
     serpentStars(totalHours).forEach((d, i) => s.uSerpent.value[i].set(...d));
+  }
+
+  /**
+   * Firmament as seen from the sky origin (Mundus frame, float64 on the CPU): the exact
+   * R_F^2 - |origin|^2 and the tears relative to the origin, so nothing cancels in float32.
+   */
+  setFirmament(originM: Vec3, holes: readonly CatalogueStar[], time: number): void {
+    const s = this.shared;
+    s.uSkyOriginM.value.set(...originM);
+    const r = length(originM);
+    const h = FIRMAMENT_RADIUS - r;
+    s.uSkyQ.value = h * (FIRMAMENT_RADIUS + r);
+    s.uWallVis.value = Math.max(0, Math.min(1, 1 - h / (0.03 * FIRMAMENT_RADIUS)));
+    s.uTime.value = time;
+    for (let i = 0; i < HOLE_COUNT; i++) {
+      const star = holes[i];
+      if (!star) {
+        s.uHole.value[i].set(0, 0, 0, 0);
+        continue;
+      }
+      const { centre, radius } = holeOf(star);
+      const rel = sub(centre, originM);
+      s.uHole.value[i].set(rel[0], rel[1], rel[2], radius);
+      s.uHoleCol.value[i].set(star.color[0], star.color[1], star.color[2], star.intensity);
+    }
   }
 
   /** Julianos-local position of a body at a time of day. */

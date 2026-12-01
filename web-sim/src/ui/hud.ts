@@ -1,7 +1,7 @@
 // Collapsible telemetry HUD, observation bookmarks, auto-traverse toggle and touch controls.
 
 export interface Telemetry {
-  space: 'A' | 'B';
+  space: 'A' | 'B' | 'M';
   d: number;
   u: number;
   rEff: number;
@@ -11,6 +11,11 @@ export interface Telemetry {
   fps: number;
   time: string;
   paused: boolean;
+  /** Distance to the inside surface of space. */
+  wall: number;
+  /** Slipstream acclimation 0..1, or null when not relevant. */
+  acclimation: number | null;
+  target: string | null;
 }
 
 export interface HudHandlers {
@@ -48,6 +53,9 @@ export class Hud {
           <dt>speed</dt><dd data-k="speed"></dd>
           <dt>fps</dt><dd data-k="fps"></dd>
           <dt>time</dt><dd data-k="time"></dd>
+          <dt>firmament</dt><dd data-k="wall"></dd>
+          <dt>acclimation</dt><dd data-k="acclimation"></dd>
+          <dt>target</dt><dd data-k="target"></dd>
         </dl>
         <div class="time">
           <button data-t="-1" title="−1 h ([)">−1h</button>
@@ -60,7 +68,7 @@ export class Hud {
           </select>
         </div>
         <label class="auto"><input type="checkbox" id="auto" /> auto-traverse</label>
-        <p class="help">Click to fly · WASD · Space / C (Ctrl) up-down · Shift boost · Q/E roll · wheel speed · 1–${bookmarks.length} bookmarks · [ ] time · P pause · K star chart</p>
+        <p class="help">Click to fly · WASD · Space / C (Ctrl) up-down · Shift boost · Q/E roll · wheel speed · 1–${bookmarks.length} bookmarks · [ ] time · P pause · K star chart · T target · G go · X clear</p>
       </details>
       <div id="bookmarks" class="dock"></div>
       <div id="flash"></div>
@@ -121,7 +129,7 @@ export class Hud {
 
   update(t: Telemetry): void {
     const r = this.rows;
-    r.space.textContent = t.space === 'A' ? 'A · Mundus' : 'B · Plane';
+    r.space.textContent = t.space === 'A' ? 'A · Julianos orbit' : t.space === 'M' ? 'M · Mundus void' : 'B · Plane';
     r.space.dataset.space = t.space;
     r.d.textContent = fmt(t.d, 2);
     r.u.textContent = t.u.toFixed(4);
@@ -131,5 +139,8 @@ export class Hud {
     r.speed.textContent = fmt(t.speed, 1);
     r.fps.textContent = t.fps.toFixed(0);
     r.time.textContent = t.paused ? `${t.time} ⏸` : t.time;
+    r.wall.textContent = fmt(t.wall, 0);
+    r.acclimation.textContent = t.acclimation === null ? '—' : `${Math.round(t.acclimation * 100)}%`;
+    r.target.textContent = t.target ?? '— (T to pick)';
   }
 }

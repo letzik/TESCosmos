@@ -1,20 +1,42 @@
-// Unified flight input across both spaces: desktop pointer-lock WASD (+ Space / C(Ctrl) vertical,
+// Unified flight input across all spaces: desktop pointer-lock WASD (+ Space / C(Ctrl) vertical,
 // Shift boost, Q/E roll, wheel = speed) and touch (drag-to-look anywhere, left virtual joystick,
 // right thrust/boost buttons). Speed scales with the distance to the horizon surface in the
 // current space's own metric (d in Space A, depth below the sky in Space B), which is continuous
 // across the crossing. Crossings are coordinate changes through Phi (see crossing.ts).
+//
+// A third frame, 'M' (Milestone 7), is the non-rotating Mundus frame for voyages far from Julianos:
+// beyond VOYAGE_RADIUS the pose switches from Julianos-local A (which turns with the planet's day)
+// to M, an exact rigid change of frame. There, speed scales with the distance to the nearest
+// surface, the god-planes are solid, and the Slipstream gates the approach to the firmament.
 
 import * as THREE from 'three';
+import { type CatalogueStar, holeApproachPoint, holeOf } from '../cosmos/catalogue';
+import { JULIANOS, fromLocal, spinAngle, toLocal } from '../cosmos/mundus';
+import { Acclimation, constrain, nearestSurface, slipstreamDepth } from '../cosmos/voyage';
 import type { Cosmology } from '../math/cosmology';
-import { type Vec3, add, normalize, scale, sub } from '../math/vec';
+import { SUN_AXIS } from '../math/daycycle';
+import { type Vec3, add, distance, length, normalize, scale, sub } from '../math/vec';
 import { type Pose, type SpaceId, settle } from './crossing';
+
+export type FlightSpace = SpaceId | 'M';
+
+/** Beyond this distance from Julianos (Space A units) the voyage continues in the Mundus frame. */
+export const VOYAGE_RADIUS = 30000;
+
+/** Rotation taking Mundus-frame vectors to Julianos-local at a time of day. */
+export function spinQuaternion(hours: number): THREE.Quaternion {
+  return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...SUN_AXIS), spinAngle(hours));
+}
 
 export interface Bookmark {
   readonly name: string;
-  readonly space: SpaceId;
+  readonly space: FlightSpace;
   readonly eye: Vec3;
   readonly lookAt: Vec3;
   readonly up?: Vec3;
+  /** Slipstream acclimation to start with (Mundus-frame bookmarks near the firmament). */
+  readonly acclimation?: number;
+  readonly target?: CatalogueStar | null;
 }
 
 export interface FlightOptions {
@@ -22,16 +44,21 @@ export interface FlightOptions {
   readonly ground: (x: number, z: number) => number;
   /** Where auto-traverse lands in Space B (plane coordinates). */
   readonly landing: readonly [number, number];
+  /** Julianos time of day (hours), for the A <-> M change of frame. */
+  readonly clock: () => number;
 }
 
 export class FlightController {
-  space: SpaceId = 'A';
+  space: FlightSpace = 'A';
   eye: Vec3;
   readonly orientation = new THREE.Quaternion();
   speedMul = 1;
   auto = false;
-  /** Called after every crossing with the new space. */
-  onCross: ((space: SpaceId) => void) | null = null;
+  /** Star-hole the autopilot flies to when `auto` is on (null: the scripted descent). */
+  target: CatalogueStar | null = null;
+  readonly acclimation = new Acclimation();
+  /** Called after every crossing / change of frame with the new space. */
+  onCross: ((space: FlightSpace) => void) | null = null;
 
   private readonly keys = new Set<string>();
   private readonly cosmo: Cosmology;
@@ -56,6 +83,8 @@ export class FlightController {
     this.space = b.space;
     this.eye = b.eye;
     this.lookAt(b.lookAt, b.up);
+    if (b.acclimation !== undefined) this.acclimation.level = b.acclimation;
+    if (b.target !== undefined) this.target = b.target;
   }
 
   lookAt(target: Vec3, up: Vec3 = [0, 1, 0]): void {
@@ -63,9 +92,25 @@ export class FlightController {
     this.orientation.setFromRotationMatrix(m);
   }
 
-  /** Signed distance to the horizon in the current space (negative = Space B depth). */
+  /** Signed distance to the horizon in the current space (negative = Space B depth); in M, to the nearest surface. */
   get horizonDistance(): number {
+    if (this.space === 'M') return nearestSurface(this.eye, this.cosmo.R).distance;
     return this.space === 'A' ? this.cosmo.horizonDistance(this.eye) : this.eye[1] - this.cosmo.skyHeight;
+  }
+
+  /** The eye in the Mundus frame, whatever the current space (B maps through Phi^-1 first). */
+  get eyeM(): Vec3 {
+    const h = this.opts.clock();
+    if (this.space === 'M') return this.eye;
+    const a = this.space === 'A' ? this.eye : this.cosmo.toA(this.eye);
+    return fromLocal(a, h);
+  }
+
+  /** Render pose in Julianos-local Space A / Space B: what the views consume. */
+  renderPose(): { space: SpaceId; eye: Vec3; orientation: THREE.Quaternion } {
+    if (this.space !== 'M') return { space: this.space, eye: this.eye, orientation: this.orientation };
+    const h = this.opts.clock();
+    return { space: 'A', eye: toLocal(this.eye, h), orientation: spinQuaternion(h).multiply(this.orientation) };
   }
 
   get speed(): number {
@@ -74,6 +119,7 @@ export class FlightController {
   }
 
   update(dt: number): void {
+    this.acclimation.update(dt, this.space === 'M' ? slipstreamDepth(this.eye) : 0);
     const rotSpeed = 0.0022;
     if (this.lookDX || this.lookDY) {
       const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -this.lookDX * rotSpeed);
@@ -87,7 +133,8 @@ export class FlightController {
     this.orientation.normalize();
 
     if (this.auto) {
-      this.updateAuto(dt);
+      if (this.target) this.updateVoyage(dt);
+      else this.updateAuto(dt);
       return;
     }
 
@@ -129,6 +176,38 @@ export class FlightController {
     this.slerpTowards(dir, [0, 1, 0], dt);
   }
 
+  /** Autopilot to the mouth of a star-hole: leave Julianos, cross the Void, wait in the Slipstream. */
+  private updateVoyage(dt: number): void {
+    const star = this.target!;
+    const goalM = holeApproachPoint(star);
+    const h = this.opts.clock();
+    const step = 3 * this.speed * dt;
+    if (this.space === 'B') {
+      this.moveTo(add(this.eye, [0, step, 0]));
+      this.slerpTowards([0, 1, 0], [0, 0, -1], dt);
+      return;
+    }
+    if (this.space === 'A') {
+      const goal = toLocal(goalM, h);
+      const out = normalize(this.eye);
+      const toGoal = normalize(sub(goal, this.eye));
+      // Climb away from the planet first so the straight line never cuts through it.
+      const w = length(this.eye) < 3 * this.cosmo.R ? 1 : 0;
+      const dir = normalize(add(scale(out, w), toGoal));
+      this.moveTo(add(this.eye, scale(dir, step)));
+      this.slerpTowards(toGoal, [0, 1, 0], dt);
+      return;
+    }
+    const toGoal = sub(goalM, this.eye);
+    const dist = length(toGoal);
+    if (dist < 0.5) {
+      this.auto = false;
+      return;
+    }
+    this.moveTo(add(this.eye, scale(toGoal, Math.min(1, step / dist))));
+    this.slerpTowards(normalize(sub(holeOf(star).centre, this.eye)), [0, 1, 0], dt);
+  }
+
   private slerpTowards(dir: Vec3, up: Vec3, dt: number): void {
     const target = new THREE.Quaternion().setFromRotationMatrix(
       new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...dir), new THREE.Vector3(...up)),
@@ -136,7 +215,29 @@ export class FlightController {
     this.orientation.slerp(target, 1 - Math.exp(-dt * 1.5));
   }
 
-  private moveTo(p: Vec3): void {
+  /** Moves the eye, applying collisions and every crossing / change of frame. */
+  moveTo(p: Vec3): void {
+    if (this.space === 'M') {
+      const eye = constrain(p, this.acclimation);
+      if (distance(eye, JULIANOS) < VOYAGE_RADIUS * 0.8) {
+        const h = this.opts.clock();
+        this.space = 'A';
+        this.eye = toLocal(eye, h);
+        this.orientation.premultiply(spinQuaternion(h));
+        this.onCross?.('A');
+      } else {
+        this.eye = eye;
+      }
+      return;
+    }
+    if (this.space === 'A' && length(p) > VOYAGE_RADIUS) {
+      const h = this.opts.clock();
+      this.space = 'M';
+      this.eye = fromLocal(p, h);
+      this.orientation.premultiply(spinQuaternion(h).invert());
+      this.onCross?.('M');
+      return;
+    }
     let eye = p;
     if (this.space === 'B') {
       const floor = this.opts.ground(eye[0], eye[2]) + 1.5;

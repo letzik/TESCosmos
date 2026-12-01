@@ -13,7 +13,10 @@ import { type Vec3, add, normalize, scale, sub } from './math/vec';
 import { SpaceAView } from './scenes/spaceA';
 import { SpaceBView } from './scenes/spaceB';
 import { World } from './scenes/world';
-import { BODIES, FIRMAMENT_RADIUS, toLocal } from './cosmos/mundus';
+import { BODIES, FIRMAMENT_RADIUS, fromLocal, spin, toLocal } from './cosmos/mundus';
+import { holeApproachPoint, holeOf, pickStar, starByName, visibleHoles } from './cosmos/catalogue';
+import { SLIPSTREAM_DEPTH, slipstreamDepth } from './cosmos/voyage';
+import { HOLE_COUNT } from './scenes/world';
 import { StarChartOverlay } from './cosmos/starChart';
 import { bakeGeoTextures } from './terrain/geoTextures';
 import { Hud } from './ui/hud';
@@ -75,7 +78,26 @@ function startSimulation(): void {
     },
     {
       name: 'Mundus',
-      make: () => ({ name: 'Mundus', space: 'A', eye: toLocal([60000, 150000, 210000], day.hours), lookAt: nirnNow() }),
+      make: () => ({ name: 'Mundus', space: 'M', eye: [60000, 150000, 210000], lookAt: [0, 0, 0] }),
+    },
+    {
+      name: 'Slipstream',
+      make: () => {
+        const star = starByName('Londa-Vera, the Green Star')!;
+        const { centre } = holeOf(star);
+        const eye = scale(star.dir, FIRMAMENT_RADIUS - SLIPSTREAM_DEPTH * 1.15);
+        return { name: 'Slipstream', space: 'M', eye, lookAt: centre, acclimation: 0, target: star };
+      },
+    },
+    {
+      name: 'Star-hole',
+      make: () => {
+        const star = starByName('Londa-Vera, the Green Star')!;
+        const { centre, radius } = holeOf(star);
+        const side = normalize([star.dir[1], -star.dir[0], 0.3]);
+        const eye = add(add(holeApproachPoint(star, radius * 4), scale(side, radius * 2.5)), scale(star.dir, -radius));
+        return { name: 'Star-hole', space: 'M', eye, lookAt: centre, acclimation: 1, target: star };
+      },
     },
   ];
   const jumpTo = (i: number) => {
@@ -85,7 +107,7 @@ function startSimulation(): void {
     flight.jump(def.make());
   };
 
-  const flight = new FlightController(cosmo, canvas, bookmarkDefs[0].make(), { ground: groundB, landing: [60, 80] });
+  const flight = new FlightController(cosmo, canvas, bookmarkDefs[0].make(), { ground: groundB, landing: [60, 80], clock: () => day.hours });
   const hud = new Hud(
     bookmarkDefs.map((b) => b.name),
     {
@@ -101,7 +123,30 @@ function startSimulation(): void {
   flight.bindTouch(hud.stick, hud.knob, hud.up, hud.down, hud.boost);
   if (import.meta.env.DEV) Object.assign(window, { aurbis: { flight, cosmo, unfold, world, day } });
   const chart = new StarChartOverlay();
-  flight.onCross = (space) => hud.flash(space === 'B' ? 'Crossed the horizon → Space B' : 'Crossed the sky → Space A');
+  flight.onCross = (space) =>
+    hud.flash(space === 'B' ? 'Crossed the horizon → Space B' : space === 'M' ? 'Left Julianos → Mundus frame' : 'Back over Julianos → Space A');
+
+  // Targeting: T picks the star-hole nearest the crosshair, G flies there, X clears.
+  const viewDirM = (): Vec3 => {
+    const pose = flight.renderPose();
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(pose.orientation);
+    let dA: Vec3 = [f.x, f.y, f.z];
+    if (pose.space === 'B') dA = cosmo.jacobianToA(pose.eye).rotate(dA);
+    return spin(dA, 24 - day.hours);
+  };
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyT') {
+      const star = pickStar(flight.eyeM, viewDirM());
+      flight.target = star;
+      hud.flash(star ? `Target: ${star.name}` : 'No star-hole near the crosshair');
+    } else if (e.code === 'KeyG' && flight.target) {
+      flight.auto = true;
+      hud.flash(`Autopilot → ${flight.target.name}`);
+    } else if (e.code === 'KeyX') {
+      flight.target = null;
+      flight.auto = false;
+    }
+  });
 
   const resize = () => {
     renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -122,33 +167,40 @@ function startSimulation(): void {
     flight.update(dt);
     day.update(dt);
     world.setSky(day.hours, day.totalHours, day.moonSpin);
+    const pose = flight.renderPose();
+    // Sky origin: the eye (A / M) or Phi^-1(eye) (B), in Julianos-local A and in the Mundus frame.
+    const originA: Vec3 = pose.space === 'B' ? cosmo.toA(pose.eye) : pose.eye;
+    const originM: Vec3 = flight.space === 'M' ? flight.eye : fromLocal(originA, day.hours);
+    world.setFirmament(originM, visibleHoles(originM, HOLE_COUNT, flight.target ?? undefined), now / 1000);
+    const depth = flight.space === 'M' ? slipstreamDepth(flight.eye) : 0;
+    viewA.slip = flight.acclimation.distortion(depth);
+
     const drawH = renderer.getDrawingBufferSize(size).y;
     let u: number;
     let lens = 0;
     let rEff = Infinity;
     let lambda: number;
-    if (flight.space === 'A') {
-      const s = unfold.state(flight.eye);
-      viewA.update(s, flight.orientation, drawH);
+    if (pose.space === 'A') {
+      const s = unfold.state(pose.eye);
+      viewA.update(s, pose.orientation, drawH);
       u = s.u;
       lens = viewA.lensG;
       rEff = s.rEff;
-      lambda = cosmo.jacobianToB(scale(normalize(flight.eye), R)).lambda;
+      lambda = cosmo.jacobianToB(scale(normalize(pose.eye), R)).lambda;
     } else {
-      viewB.update(flight.eye, flight.orientation, drawH);
+      viewB.update(pose.eye, pose.orientation, drawH);
       u = 1;
-      lambda = 1 / cosmo.jacobianToA(flight.eye).lambda;
+      lambda = 1 / cosmo.jacobianToA(pose.eye).lambda;
     }
     renderer.render(world.scene, world.camera);
 
-    // Star chart: directions from the eye to firmament points / bodies, in render space.
-    const inB = flight.space === 'B';
-    const origin: Vec3 = inB ? cosmo.toA(flight.eye) : flight.eye;
-    const toB = inB ? cosmo.jacobianToB(origin) : null;
+    // Star chart and target marker: directions from the sky origin, in render space.
+    const toB = pose.space === 'B' ? cosmo.jacobianToB(originA) : null;
     const dirTo = (pLocal: Vec3): Vec3 => {
-      const d = normalize(sub(pLocal, origin));
+      const d = normalize(sub(pLocal, originA));
       return toB ? toB.rotate(d) : d;
     };
+    const target = flight.target;
     chart.draw(
       world.camera,
       (dirM) => dirTo(toLocal(scale(dirM, FIRMAMENT_RADIUS), day.hours)),
@@ -156,9 +208,33 @@ function startSimulation(): void {
         const b = BODIES.find((x) => x.name === name);
         return b ? dirTo(toLocal(b.position, day.hours)) : null;
       },
+      target
+        ? {
+            dir: dirTo(toLocal(holeOf(target).centre, day.hours)),
+            label: `${target.name} · ${formatDistance(Math.hypot(...sub(holeOf(target).centre, originM)))}`,
+          }
+        : null,
     );
 
     hud.setAuto(flight.auto);
-    hud.update({ space: flight.space, d: flight.horizonDistance, u, rEff, lambda, lens, speed: flight.speed, fps, time: day.label, paused: day.paused });
+    hud.update({
+      space: flight.space,
+      d: flight.horizonDistance,
+      u,
+      rEff,
+      lambda,
+      lens,
+      speed: flight.speed,
+      fps,
+      time: day.label,
+      paused: day.paused,
+      wall: FIRMAMENT_RADIUS - Math.hypot(...originM),
+      acclimation: depth > 0 || flight.acclimation.level > 0 ? flight.acclimation.level : null,
+      target: target?.name ?? null,
+    });
   });
+}
+
+function formatDistance(d: number): string {
+  return d >= 1e5 ? `${(d / 1e6).toFixed(2)} M` : d >= 1e3 ? `${(d / 1e3).toFixed(1)} k` : d.toFixed(0);
 }

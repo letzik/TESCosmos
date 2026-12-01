@@ -67,7 +67,7 @@ function tangentBasis(c: Vec3): [Vec3, Vec3] {
 }
 
 /** Direction at angular offset (x, y) in degrees from centre c. */
-function offsetDir(c: Vec3, x: number, y: number): Vec3 {
+export function offsetDir(c: Vec3, x: number, y: number): Vec3 {
   const [e1, e2] = tangentBasis(c);
   const r = Math.hypot(x, y) * deg;
   if (r === 0) return c;
@@ -78,7 +78,8 @@ function offsetDir(c: Vec3, x: number, y: number): Vec3 {
 // --- Zodiac: twelve monthly signs along a great circle through Julianos (the Mage's eye) -------
 
 const MAGE_DIR = normalize(JULIANOS);
-const ECLIPTIC_N = normalize(cross(MAGE_DIR, [0.2, 1, 0.1]));
+/** Normal of the zodiac's great circle (as seen from Nirn). */
+export const ECLIPTIC_N = normalize(cross(MAGE_DIR, [0.2, 1, 0.1]));
 const ECLIPTIC_T = normalize(cross(ECLIPTIC_N, MAGE_DIR));
 
 const ZODIAC: readonly { name: string; month: string }[] = [
@@ -212,6 +213,11 @@ export function spin(v: Vec3, hours: number): Vec3 {
 /** Mundus-frame position -> Julianos-local Space A position at a time of day. */
 export function toLocal(pM: Vec3, hours: number): Vec3 {
   return spin(sub(pM, JULIANOS), hours);
+}
+
+/** Julianos-local Space A position -> Mundus-frame position at a time of day. */
+export function fromLocal(pA: Vec3, hours: number): Vec3 {
+  return add(spin(pA, 24 - hours), JULIANOS);
 }
 
 /** Row-major 3x3 of the inverse spin (Julianos-local -> Mundus frame). */

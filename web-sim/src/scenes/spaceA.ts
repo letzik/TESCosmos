@@ -25,8 +25,12 @@ export class SpaceAView {
       uCosPlanet: { value: 0 },
       uPlanetAng: { value: 0.1 },
       uLensG: { value: LENS_G0 },
+      uSlip: { value: 0 },
     });
   }
+
+  /** Slipstream distortion strength for the Space A / M view (0..1). */
+  slip = 0;
 
   update(s: UnfoldState, orientation: THREE.Quaternion, viewportHeightPx: number): void {
     const w = this.world;
@@ -56,5 +60,6 @@ export class SpaceAView {
     bg.uCosPlanet.value = Math.cos(ang);
     this.lensG = Unfolding.lensStrength(s.u, LENS_G0);
     bg.uLensG.value = this.lensG;
+    bg.uSlip.value = this.slip;
   }
 }

@@ -15,12 +15,18 @@ uniform vec3 uPlanetDir;   // unit direction to the planet centre
 uniform float uCosPlanet;  // cos of the horizon disk's angular radius
 uniform float uPlanetAng;  // angular radius theta_p
 uniform float uLensG;      // deflection strength g: alpha = g theta_p^2 / theta
+uniform float uSlip;       // Slipstream "conceptual abrasion" (0 = none)
 
 in vec2 vNdc;
 out highp vec4 fragColor;
 
 void main() {
   vec3 d = cameraRay(vNdc);
+  // Slipstream: where the truths of different realms coexist, the view itself wavers.
+  if (uSlip > 0.0) {
+    vec3 w = vec3(fbm3(d * 5.0 + uTime * 0.3), fbm3(d * 5.0 - uTime * 0.27 + 7.0), fbm3(d * 5.0 + uTime * 0.21 + 3.0)) - 0.5;
+    d = normalize(d + w * 0.03 * uSlip);
+  }
 
   float cd = dot(d, uPlanetDir);
   bool inDisk = cd > uCosPlanet;
@@ -64,5 +70,9 @@ void main() {
     col = col * exp(-tau) + ins;
   }
 
+  if (uSlip > 0.0) {
+    float veil = powSafe(fbm3(vec3(d * 3.0 + uTime * 0.1)), 3.0);
+    col = mix(col, col.gbr, 0.35 * uSlip) + vec3(0.35, 0.15, 0.55) * veil * uSlip * 0.5;
+  }
   fragColor = linearToOutputTexel(vec4(acesTonemap(col), 1.0));
 }
