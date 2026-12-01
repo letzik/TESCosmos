@@ -47,9 +47,23 @@ function rodrigues(v: Vec3, k: Vec3, a: number): Vec3 {
   return add(add(scale(v, c), scale(cross(k, v), s)), scale(k, dot(k, v) * (1 - c)));
 }
 
+export interface Anchor {
+  /** Geography point under the pole (render origin). */
+  readonly cx: number;
+  readonly cz: number;
+  /** Rotation of render axes about the vertical: b = Rot(psi) (p - c). */
+  readonly psi: number;
+}
+
+export const DEFAULT_ANCHOR: Anchor = { cx: 0, cz: 0, psi: 0 };
+
 export class PlaneWorld {
   readonly def: PlaneWorldDef;
   readonly sigma: number;
+  /** Perception anchor (Milestone 11): which part of the infinite plane faces the pole. */
+  anchor: Anchor = DEFAULT_ANCHOR;
+  /** Clock offset (local hours) introduced by re-anchoring. */
+  clockShift = 0;
 
   constructor(def: PlaneWorldDef) {
     this.def = def;
@@ -62,7 +76,7 @@ export class PlaneWorld {
 
   /** Local time of day for a global clock (total Julianos hours). */
   hours(totalHours: number): number {
-    const h = totalHours * this.def.spinRate + this.def.spinPhase;
+    const h = totalHours * this.def.spinRate + this.def.spinPhase + this.clockShift;
     return ((h % 24) + 24) % 24;
   }
 
@@ -98,6 +112,16 @@ export class PlaneWorld {
     const c1 = this.dirFromLocal([0, 1, 0], totalHours);
     const c2 = this.dirFromLocal([0, 0, 1], totalHours);
     return [c0[0], c1[0], c2[0], c0[1], c1[1], c2[1], c0[2], c1[2], c2[2]];
+  }
+
+  /** Back to the default perception (the plane's origin at the pole, the canonical clock). */
+  resetAnchor(): void {
+    this.anchor = DEFAULT_ANCHOR;
+    this.clockShift = 0;
+  }
+
+  get anchored(): boolean {
+    return this.anchor !== DEFAULT_ANCHOR || this.clockShift !== 0;
   }
 
   /** Distance (Mundus units) at which a voyager hands over from the Mundus frame to this plane. */

@@ -33,7 +33,8 @@ void main() {
   float k = aGrid.x;
   float r = k < 0.5 ? 0.0 : uS0 * (powSafe(uQ, k) - 1.0) / (uQ - 1.0);
   float a = aGrid.y * (2.0 * AUR_PI / uNA);
-  vec2 p = uCenter + r * vec2(cos(a), sin(a));
+  vec2 pRender = uCenter + r * vec2(cos(a), sin(a)); // render coordinates
+  vec2 p = renderToGeo(pRender);                       // geography coordinates
   float h;
   if (uSurface > 0.5) {
     vec3 c = textureLod(uMoonTex, equirectUV(planeToNu(p)), MOON_RELIEF_LOD).rgb * uMoonTint;
@@ -41,7 +42,7 @@ void main() {
   } else {
     h = sampleHeight(p);
   }
-  vec3 b = vec3(p.x, uSurface > 0.5 ? h : max(h, 0.0), p.y);
+  vec3 b = vec3(pRender.x, uSurface > 0.5 ? h : max(h, 0.0), pRender.y);
   vec3 x = b - uBEye;
   vec3 pr = uLambdaA * (uRotA * sct(uBeta, x));
 
@@ -149,6 +150,7 @@ void main() {
     albedo *= mix(1.0, 0.8 + 0.4 * vnoise3(vec3(vPlane * 0.6, 9.0)) * vnoise3(vec3(vPlane * 2.3, 4.0)) * 1.6, near);
   }
 
+  n = normalize(geoDirToRender(n)); // normals were built in geography axes
   float y0 = max(vH, 0.0);
   vec3 Ts = uAir > 0.5 ? sunTransmittance(y0, L.y) : vec3(smoothstep(-0.02, 0.03, L.y));
   vec3 skyAmbient = (vec3(0.10, 0.16, 0.28) * smoothstep(-0.15, 0.2, L.y) * uAir + vec3(0.004, 0.006, 0.012));

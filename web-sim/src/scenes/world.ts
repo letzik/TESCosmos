@@ -51,6 +51,7 @@ export class World {
       uAir: { value: 1 },
       uGroundC: { value: new THREE.Vector3(...GROUND_CENTRE) },
       uGroundR: { value: GROUND_RADIUS },
+      uAnchor: { value: new THREE.Vector3() },
       // cosmos.glsl
       uCamRot: { value: new THREE.Matrix3() },
       uTanHalfFov: { value: 1 },
@@ -64,6 +65,7 @@ export class World {
       uBodyC1: { value: BODIES.map((b) => new THREE.Vector4(...b.color, STYLE_CODE[b.style])) },
       uBodyRot: { value: BODIES.map(() => new THREE.Matrix3()) },
       uBodyX: { value: BODIES.map(() => new THREE.Vector4()) },
+      uBodyAnchor: { value: BODIES.map(() => new THREE.Vector3()) },
       uAlbedo: { value: null },
       uBodyC2: { value: BODIES.map((b) => new THREE.Vector3(...b.color2)) },
       uBodySun: { value: BODIES.map(() => new THREE.Vector3()) },
@@ -88,10 +90,16 @@ export class World {
     this.scene.add(this.terrain);
   }
 
+  /** Perception anchor of the active plane (Milestone 11). */
+  setAnchor(p: PlaneWorld): void {
+    this.shared.uAnchor.value.set(p.anchor.cx, p.anchor.cz, p.anchor.psi);
+  }
+
   /** Points the terrain at a plane's surface (baked geography or a dead moon's sphere map). */
   setTerrain(p: PlaneWorld): void {
     const tu = this.terrainUniforms;
     this.shared.uAir.value = p.def.atmosphere ? 1 : 0;
+    this.setAnchor(p);
     if (p.def.kind === 'dead') {
       tu.uSurface.value = 1;
       tu.uMoonTex.value = this.worlds.moonMap(p)!.texture;
@@ -153,6 +161,7 @@ export class World {
         radius = (GROUND_RADIUS * pl.sigma) / active.sigma;
         s.uBodyRot.value[i].copy(m3(toBody(pl)));
         s.uBodyX.value[i].set(this.worlds.index(pl), pl.def.atmosphere ? 1 : 0, pl.def.decaySeed ?? 0, 0);
+        s.uBodyAnchor.value[i].set(pl.anchor.cx, pl.anchor.cz, pl.anchor.psi);
         s.uBodyC1.value[i].w = pl.def.kind === 'dead' ? 1 : 3;
       } else {
         centre = active.toLocal(b.position, totalHours);

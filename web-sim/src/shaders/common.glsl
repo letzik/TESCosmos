@@ -18,6 +18,7 @@ uniform float uEyeY;     // eye height in Space B (>= uSkyH while flying in Spac
 uniform float uAir;      // 1: the active plane has an atmosphere; 0: airless (dead moons)
 uniform vec3 uGroundC;   // sea-level sphere (Phi^-1 of y_B = 0), canonical local units
 uniform float uGroundR;
+uniform vec3 uAnchor;    // perception anchor (M11): geography = (x, z) + Rot(-psi) render; z = psi
 
 const float AUR_PI = 3.14159265358979;
 // Rayleigh-only atmosphere in Space B units (sky plane at uSkyH).
@@ -146,3 +147,24 @@ float moonHeightOf(vec3 c) {
 }
 // Relief comes from a blurred level of the sphere map (mip 3 of 2048 = 256 px), like the CPU copy.
 const float MOON_RELIEF_LOD = 3.0;
+
+// Render (Space B) xz -> geography xz under the perception anchor (Milestone 11).
+vec2 renderToGeo(vec2 b) {
+  float c = cos(uAnchor.z), s = sin(uAnchor.z);
+  return uAnchor.xy + vec2(b.x * c - b.y * s, b.x * s + b.y * c);
+}
+// Geography-frame vector -> render frame (rotation by psi about +y).
+vec3 geoDirToRender(vec3 n) {
+  float c = cos(uAnchor.z), s = sin(uAnchor.z);
+  return vec3(n.x * c + n.z * s, n.y, -n.x * s + n.z * c);
+}
+
+// Sea-level direction on a plane's body -> the geography direction under its anchor: the body view
+// of a re-anchored dead moon must show the same void holes as its Phi globe.
+vec3 groundNuToGeoNu(vec3 nu, vec3 anchor) {
+  vec3 v = uGroundC + uGroundR * nu - vec3(0.0, -uR, 0.0);
+  vec3 w = (4.0 * uR * uR) * v / max(dot(v, v), 1e-6);
+  float c = cos(anchor.z), s = sin(anchor.z);
+  vec2 p = anchor.xy + vec2(w.x * c - w.z * s, w.x * s + w.z * c);
+  return planeToNu(p);
+}

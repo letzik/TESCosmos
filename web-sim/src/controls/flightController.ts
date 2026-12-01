@@ -45,6 +45,11 @@ export interface FlightOptions {
   readonly worlds: WorldManager;
   /** Called when a plane becomes active (before the pose switches into it). */
   readonly onActivate: (p: PlaneWorld) => void;
+  /**
+   * Called as the voyager rises through the sky plane, before the crossing into Space A: may
+   * relabel Space B (the observer-centred sphere, M11) and return the relabelled pose.
+   */
+  readonly onLeavePlane?: (eyeB: Vec3, orientation: THREE.Quaternion) => { eyeB: Vec3; orientation: THREE.Quaternion };
 }
 
 export class FlightController {
@@ -246,6 +251,11 @@ export class FlightController {
     if (this.space === 'B') {
       const floor = this.opts.ground(eye[0], eye[2]) + 1.5;
       if (eye[1] < floor) eye = [eye[0], floor, eye[2]];
+      if (eye[1] > this.cosmo.skyHeight && this.opts.onLeavePlane) {
+        const r = this.opts.onLeavePlane(eye, this.orientation);
+        eye = r.eyeB;
+        this.orientation.copy(r.orientation);
+      }
     }
     const pose: Pose = { space: this.space, eye, orientation: this.orientation };
     const next = settle(this.cosmo, pose);

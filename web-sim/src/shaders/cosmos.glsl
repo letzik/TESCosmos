@@ -21,6 +21,7 @@ uniform vec4 uBodyPR[BODY_COUNT];   // xyz: centre in the active plane's local f
 uniform vec4 uBodyC1[BODY_COUNT];   // rgb: base colour, a: style (0 Nirn, 1 dead moon, 2 planet, 3 living plane)
 uniform mat3 uBodyRot[BODY_COUNT];  // active-local -> body-local rotation (planes)
 uniform vec4 uBodyX[BODY_COUNT];    // planes: x = albedo layer, y = atmosphere, z = decay seed
+uniform vec3 uBodyAnchor[BODY_COUNT]; // planes: perception anchor (cx, cz, psi)
 uniform highp sampler2DArray uAlbedo;
 uniform vec3 uBodyC2[BODY_COUNT];   // secondary colour
 uniform vec3 uBodySun[BODY_COUNT];  // unit direction from the body to Magnus (local)
@@ -89,7 +90,7 @@ vec4 body(vec3 rd, vec3 c, float r, int i) {
     // A plane seen as a body: its sea-level sphere, painted from its orbital albedo in its own
     // turning frame. Dead moons (style 1) have holes where the skin has died.
     vec3 nu = normalize(uBodyRot[i] * n);
-    if (style < 1.5 && !moonAlive(nu, uBodyX[i].z)) return vec4(0.0, 0.0, 0.0, -1.0);
+    if (style < 1.5 && !moonAlive(groundNuToGeoNu(nu, uBodyAnchor[i]), uBodyX[i].z)) return vec4(0.0, 0.0, 0.0, -1.0);
     vec3 alb = texture(uAlbedo, vec3(equirectUV(nu), uBodyX[i].x)).rgb;
     alb = pow(max(alb, vec3(1e-4)), vec3(2.2));
     vec3 col = alb * (nl * SUN_COLOR + 0.004);

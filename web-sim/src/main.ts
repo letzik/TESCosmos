@@ -17,6 +17,7 @@ import { BODIES, FIRMAMENT_RADIUS } from './cosmos/mundus';
 import { WorldManager } from './worlds/manager';
 import type { PlaneWorld } from './worlds/planeWorld';
 import { planeByName } from './worlds/registry';
+import { reanchor } from './worlds/anchor';
 import { holeApproachPoint, holeOf, pickStar, starByName, visibleHoles } from './cosmos/catalogue';
 import { SLIPSTREAM_DEPTH, slipstreamDepth } from './cosmos/voyage';
 import { HOLE_COUNT } from './scenes/world';
@@ -136,10 +137,19 @@ async function startSimulation(): Promise<void> {
       const p = planeByName(def.plane)!;
       day.totalHours = (def.localHour - p.def.spinPhase) / p.def.spinRate;
     }
-    const b = def.make();
+    // Surface/orbit bookmarks are written for the default perception of their plane: reset it
+    // before building the pose (ground heights depend on the anchor).
+    const plane = planeByName(def.plane ?? 'Julianos')!;
+    const preview = def.make;
+    let b = preview();
     if (b.space !== 'M') {
-      const p = planeByName(def.plane ?? 'Julianos')!;
-      if (p !== worlds.active) activate(p);
+      if (plane.anchored) {
+        plane.resetAnchor();
+        worlds.rebakeAlbedo(plane);
+        b = preview();
+      }
+      if (plane !== worlds.active) activate(plane);
+      else world.setAnchor(plane);
     }
     flight.auto = false;
     flight.jump(b);
@@ -153,6 +163,16 @@ async function startSimulation(): Promise<void> {
     onActivate: (p) => {
       world.setTerrain(p);
       hud.flash(`Planefall: ${p.name}`);
+    },
+    onLeavePlane: (eyeB, orientation) => {
+      const p = worlds.active;
+      const r = reanchor(cosmo, p, eyeB, orientation, day.totalHours);
+      if (r.changed) {
+        world.setAnchor(p);
+        worlds.rebakeAlbedo(p);
+        hud.flash(`The sphere re-centres on where you were (${p.name})`);
+      }
+      return r;
     },
   });
   const hud = new Hud(

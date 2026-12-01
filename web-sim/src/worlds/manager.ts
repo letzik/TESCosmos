@@ -13,6 +13,7 @@ import { DEFAULT_GEOGRAPHY, Geography } from '../math/geography';
 import { mix, smoothstep } from '../math/noise';
 import { type Vec3, distance, normalize } from '../math/vec';
 import { type GeoTextures, bakeGeoTextures, displayColor } from '../terrain/geoTextures';
+import { renderToGeo } from './anchor';
 import type { PlaneWorld, RGB } from './planeWorld';
 import { PLANES } from './registry';
 
@@ -158,7 +159,8 @@ export class WorldManager {
   }
 
   /** Space B ground height of a plane (for flight collisions). Must match the terrain shader. */
-  ground(p: PlaneWorld, x: number, z: number): number {
+  ground(p: PlaneWorld, bx: number, bz: number): number {
+    const [x, z] = renderToGeo(p, bx, bz);
     const geo = this.geos.get(p.name);
     if (geo) return Math.max(geo.height(x, z), 0);
     const c = this.moonColor(p, planeToNu(x, z));
@@ -166,39 +168,9 @@ export class WorldManager {
   }
 
   private bakeAlbedo(): THREE.DataArrayTexture {
-    const W = ALBEDO_W;
-    const H = ALBEDO_H;
-    const data = new Uint8Array(W * H * 4 * PLANES.length);
-    PLANES.forEach((p, layer) => {
-      const geo = this.geos.get(p.name);
-      for (let j = 0; j < H; j++) {
-        for (let i = 0; i < W; i++) {
-          const nu = equirectDir((i + 0.5) / W, (j + 0.5) / H);
-          let c: RGB;
-          if (geo) {
-            const g: Vec3 = [GROUND_CENTRE[0] + GROUND_RADIUS * nu[0], GROUND_CENTRE[1] + GROUND_RADIUS * nu[1], GROUND_CENTRE[2] + GROUND_RADIUS * nu[2]];
-            const b = CANON.toB(g);
-            const x = Number.isFinite(b[0]) ? b[0] : 1e9;
-            const z = Number.isFinite(b[2]) ? b[2] : 0;
-            const s = geo.sample(x, z);
-            c = displayColor(s.height, s.moisture, geo.params.maxHeight, p.def.palette);
-            if (s.height <= 0) {
-              const pal = p.def.palette!;
-              const t = smoothstep(0, 110, -s.height);
-              c = [mix(pal.ocean[0], pal.deepOcean[0], t), mix(pal.ocean[1], pal.deepOcean[1], t), mix(pal.ocean[2], pal.deepOcean[2], t)];
-            }
-          } else {
-            c = this.moonColor(p, nu);
-          }
-          const k = ((layer * H + j) * W + i) * 4;
-          data[k] = Math.round(c[0] * 255);
-          data[k + 1] = Math.round(c[1] * 255);
-          data[k + 2] = Math.round(c[2] * 255);
-          data[k + 3] = 255;
-        }
-      }
-    });
-    const tex = new THREE.DataArrayTexture(data, W, H, PLANES.length);
+    const data = new Uint8Array(ALBEDO_W * ALBEDO_H * 4 * PLANES.length);
+    PLANES.forEach((p, layer) => this.bakeLayer(p, data, layer));
+    const tex = new THREE.DataArrayTexture(data, ALBEDO_W, ALBEDO_H, PLANES.length);
     tex.format = THREE.RGBAFormat;
     tex.type = THREE.UnsignedByteType;
     tex.colorSpace = THREE.NoColorSpace;
@@ -208,6 +180,47 @@ export class WorldManager {
     tex.generateMipmaps = false;
     tex.needsUpdate = true;
     return tex;
+  }
+
+  /** Re-paints one plane's orbital albedo (after its perception anchor moved). */
+  rebakeAlbedo(p: PlaneWorld): void {
+    this.bakeLayer(p, this.albedo.image.data as Uint8Array, this.index(p));
+    this.albedo.needsUpdate = true;
+  }
+
+  /** The sea-level sphere as the Phi globe shows it: direction nu -> render b -> geography. */
+  private bakeLayer(p: PlaneWorld, data: Uint8Array, layer: number): void {
+    const W = ALBEDO_W;
+    const H = ALBEDO_H;
+    const geo = this.geos.get(p.name);
+    for (let j = 0; j < H; j++) {
+      for (let i = 0; i < W; i++) {
+        const nu = equirectDir((i + 0.5) / W, (j + 0.5) / H);
+        const g: Vec3 = [GROUND_CENTRE[0] + GROUND_RADIUS * nu[0], GROUND_CENTRE[1] + GROUND_RADIUS * nu[1], GROUND_CENTRE[2] + GROUND_RADIUS * nu[2]];
+        const b = CANON.toB(g);
+        const bx = Number.isFinite(b[0]) ? b[0] : 1e9;
+        const bz = Number.isFinite(b[2]) ? b[2] : 0;
+        const [x, z] = renderToGeo(p, bx, bz);
+        let c: RGB;
+        if (geo) {
+          const s = geo.sample(x, z);
+          if (s.height <= 0) {
+            const pal = p.def.palette!;
+            const t = smoothstep(0, 110, -s.height);
+            c = [mix(pal.ocean[0], pal.deepOcean[0], t), mix(pal.ocean[1], pal.deepOcean[1], t), mix(pal.ocean[2], pal.deepOcean[2], t)];
+          } else {
+            c = displayColor(s.height, s.moisture, geo.params.maxHeight, p.def.palette);
+          }
+        } else {
+          c = this.moonColor(p, p.anchored ? planeToNu(x, z) : nu);
+        }
+        const k = ((layer * H + j) * W + i) * 4;
+        data[k] = Math.round(c[0] * 255);
+        data[k + 1] = Math.round(c[1] * 255);
+        data[k + 2] = Math.round(c[2] * 255);
+        data[k + 3] = 255;
+      }
+    }
   }
 }
 
