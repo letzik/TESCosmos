@@ -7,7 +7,7 @@ import { Cosmology } from '../math/cosmology';
 import { isoSegments, sampleGrid } from '../math/contour';
 import { Geography, WORLD_HALF_EXTENT } from '../math/geography';
 import { hash2i, noise2 } from '../math/noise';
-import { buildGlobeGeometry } from './spaceA';
+import { buildGlobeGeometry } from './globeDebug';
 
 const cosmo = new Cosmology();
 const geo = new Geography();

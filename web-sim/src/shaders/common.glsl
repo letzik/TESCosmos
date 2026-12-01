@@ -1,0 +1,111 @@
+// Shared GLSL ES 3.00 helpers. Mirrors math/cosmology.ts (Phi) and math/unfold.ts (G_u).
+// Rendering is camera-relative: "render space" = Space A axes with the eye at the origin.
+// Lighting is evaluated B-intrinsically (B normals, transported light and view vectors), so it is
+// identical for every unfolding factor u: only geometry morphs.
+
+uniform float uR;        // horizon radius R_H
+uniform float uYOff;     // y of Q_B = H_sky + 2 R_H S
+uniform float uSkyH;     // H_sky
+uniform vec3 uBEye;      // Phi(eye)
+uniform vec3 uBeta;      // SCT parameter (1 - u) beta0
+uniform mat3 uRotA;      // rotation part of dPhi^-1 at b_e
+uniform mat3 uRotB;      // rotation part of dPhi at eye (= uRotA^-1)
+uniform float uLambdaA;  // scale of dPhi^-1 at b_e
+uniform float uLambdaB;  // scale of dPhi at eye
+uniform vec3 uSunA;      // unit sun direction in Space A
+uniform vec3 uSphereC;   // horizon-sphere centre relative to the eye (= -eye)
+
+const float AUR_PI = 3.14159265358979;
+// Rayleigh-only atmosphere in Space B units (sky plane at uSkyH).
+const vec3 BETA_R = vec3(5.8e-3, 13.5e-3, 33.1e-3) * 0.24;
+const float HS = 36.0;
+const vec3 SUN_COLOR = vec3(1.0, 0.95, 0.88) * 1.7;
+
+float powSafe(float x, float y) { return pow(max(x, 1e-4), y); }
+
+vec3 reflectAbout(vec3 a, vec3 n) { return a - 2.0 * dot(a, n) * n; }
+
+// Special conformal transform SCT_beta(x).
+vec3 sct(vec3 beta, vec3 x) {
+  float xx = dot(x, x);
+  float den = 1.0 - 2.0 * dot(beta, x) + dot(beta, beta) * xx;
+  return (x - beta * xx) / den;
+}
+
+// G_u(b) - eye.
+vec3 bToRender(vec3 b) { return uLambdaA * (uRotA * sct(uBeta, b - uBEye)); }
+
+// G_u^-1(eye + p).
+vec3 renderToB(vec3 p) { return uBEye + sct(-uBeta, uLambdaB * (uRotB * p)); }
+
+// Inverse rotation of dG_u at local offset x = b - b_e, applied to a render-space vector.
+vec3 renderDirToB(vec3 x, vec3 a) {
+  vec3 xh = normalize(x);
+  vec3 x2h = normalize(x - uBeta * dot(x, x));
+  return reflectAbout(reflectAbout(uRotB * a, x2h), xh);
+}
+
+// Sun direction transported into Space B at point b: rotation part of dPhi at Phi^-1(b).
+vec3 lightB(vec3 b) {
+  vec3 w = normalize(vec3(b.x, uYOff - b.y, b.z));
+  vec3 r = reflectAbout(uSunA, w);
+  return vec3(r.x, -r.y, r.z);
+}
+
+float rayleighPhase(float mu) { return 0.0596831 * (1.0 + mu * mu); }
+
+// Sun transmittance down to height y for a sun at local elevation cosine muS.
+vec3 sunTransmittance(float y, float muS) {
+  float column = HS * exp(-max(y, 0.0) / HS) / max(muS + 0.03, 0.02);
+  return exp(-BETA_R * column) * smoothstep(-0.04, 0.05, muS);
+}
+
+// Air column from height y0 up to the sky plane along local direction cosine mu (> 0).
+float airColumn(float y0, float mu) {
+  return HS * (exp(-max(y0, 0.0) / HS) - exp(-uSkyH / HS)) / max(mu, 0.03);
+}
+
+vec3 acesTonemap(vec3 c) {
+  return clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+}
+
+// True when the eye ray along unit dir passes through the horizon sphere (the portal aperture).
+bool insideAperture(vec3 dir) {
+  float bc = dot(uSphereC, dir);
+  vec3 cr = cross(uSphereC, dir);
+  return bc > 0.0 && dot(cr, cr) < uR * uR;
+}
+
+// Cheap hash / value noise (visual only; not part of the geography contract).
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float hash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+vec3 hash33(vec3 p3) {
+  p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yxz + 33.33);
+  return fract((p3.xxy + p3.yxx) * p3.zyx);
+}
+float vnoise3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float n000 = hash13(i), n100 = hash13(i + vec3(1, 0, 0)), n010 = hash13(i + vec3(0, 1, 0)), n110 = hash13(i + vec3(1, 1, 0));
+  float n001 = hash13(i + vec3(0, 0, 1)), n101 = hash13(i + vec3(1, 0, 1)), n011 = hash13(i + vec3(0, 1, 1)), n111 = hash13(i + vec3(1, 1, 1));
+  return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y), mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
+}
+float fbm3(vec3 p) {
+  float s = 0.0, a = 0.5;
+  for (int i = 0; i < 5; i++) {
+    s += a * vnoise3(p);
+    p = p * 2.03 + vec3(1.7, -3.1, 2.3);
+    a *= 0.5;
+  }
+  return s;
+}

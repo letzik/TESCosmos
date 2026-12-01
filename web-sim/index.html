@@ -3,28 +3,52 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Aurbis · M1 Geography</title>
+    <title>Aurbis</title>
     <style>
       :root {
         color-scheme: dark;
         --bg: #05070d;
         --fg: #dfe7f5;
         --muted: #8a97ad;
-        --panel: rgba(10, 14, 24, 0.78);
+        --panel: rgba(10, 14, 24, 0.72);
         --line: rgba(143, 184, 255, 0.25);
+        --accent: #8fb8ff;
       }
       * { box-sizing: border-box; }
-      html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; overflow: hidden; }
-      #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+      html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
+      #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+      button { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+      button:hover { border-color: var(--accent); }
+      .dock { position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100% - 24px);
+              background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; backdrop-filter: blur(6px); }
+
+      /* Simulation HUD */
+      #telemetry { position: fixed; top: max(10px, env(safe-area-inset-top)); left: 10px; background: var(--panel); border: 1px solid var(--line);
+                   border-radius: 10px; padding: 6px 10px; min-width: 190px; max-width: calc(100% - 20px); backdrop-filter: blur(6px); font-variant-numeric: tabular-nums; }
+      #telemetry summary { cursor: pointer; font-weight: 600; letter-spacing: 0.02em; }
+      #telemetry dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 12px; margin: 6px 0; }
+      #telemetry dt { color: var(--muted); }
+      #telemetry dd { margin: 0; text-align: right; }
+      #telemetry .help { color: var(--muted); font-size: 11px; max-width: 230px; margin: 6px 0 2px; }
+      #bookmarks { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+      #touch { display: none; }
+      body.touch #touch { display: block; }
+      body.touch #telemetry .help { display: none; }
+      body.touch #bookmarks { bottom: auto; top: max(10px, env(safe-area-inset-top)); left: auto; right: 10px; transform: none; max-width: 46%; justify-content: flex-end; }
+      #stick { position: fixed; left: max(24px, env(safe-area-inset-left)); bottom: max(28px, env(safe-area-inset-bottom)); width: 120px; height: 120px; border-radius: 50%;
+               border: 1px solid var(--line); background: rgba(10, 14, 24, 0.35); touch-action: none; display: grid; place-items: center; }
+      #knob { width: 48px; height: 48px; border-radius: 50%; background: rgba(143, 184, 255, 0.35); border: 1px solid var(--accent); pointer-events: none; }
+      #thrust { position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: max(28px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
+      #thrust button { width: 58px; height: 58px; border-radius: 50%; background: rgba(10, 14, 24, 0.45); font-size: 18px; touch-action: none; }
+
+      /* ?view=geo (Milestone 1 viewer) */
       #panes { position: fixed; inset: 0; display: grid; grid-template-columns: 1fr 1fr; }
       @media (orientation: portrait) { #panes { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
       .pane { position: relative; border: 1px solid var(--line); touch-action: none; }
       .pane .label { position: absolute; top: 10px; left: 12px; pointer-events: none; font-weight: 600; letter-spacing: 0.02em; }
       .pane .label small { display: block; font-weight: 400; color: var(--muted); }
-      #hud { position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100% - 24px);
-             background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; backdrop-filter: blur(6px); }
       #landmarks { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
-      #landmarks button { --swatch: #8fb8ff; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; cursor: pointer; font: inherit; }
+      #landmarks button { --swatch: var(--accent); }
       #landmarks button::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); margin-right: 6px; }
       #landmarks button:hover { border-color: var(--swatch); }
       #meta { display: flex; gap: 12px; align-items: center; justify-content: center; margin-top: 6px; color: var(--muted); font-size: 11px; flex-wrap: wrap; }
@@ -32,17 +56,6 @@
   </head>
   <body>
     <canvas id="view"></canvas>
-    <div id="panes">
-      <div class="pane" id="pane-a"><div class="label">Space A · Mundus<small>Φ⁻¹ image of the plane: the globe</small></div></div>
-      <div class="pane" id="pane-b"><div class="label">Space B · Planetary plane<small>canonical geography · grid = sky plane</small></div></div>
-    </div>
-    <div id="hud">
-      <div id="landmarks"></div>
-      <div id="meta">
-        <label><input type="checkbox" id="overlays" checked /> coastline · pins · sky grid</label>
-        <span id="stats"></span>
-      </div>
-    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
