@@ -103,6 +103,20 @@ vec4 body(vec3 rd, vec3 c, float r, int i) {
   return vec4(col, t);
 }
 
+// Distance to the nearest body along a ray from ro (1e30 if none): for occlusion tests.
+float nearestBodyT(vec3 ro, vec3 d) {
+  float best = 1e30;
+  for (int i = 0; i < BODY_COUNT; i++) {
+    vec3 c = uBodyPR[i].xyz - ro;
+    float r = uBodyPR[i].w;
+    float b = dot(c, d);
+    vec3 cr = cross(c, d);
+    float p2 = dot(cr, cr);
+    if (b > 0.0 && p2 < r * r) best = min(best, b - sqrt(r * r - p2));
+  }
+  return best;
+}
+
 vec3 sky(vec3 ro, vec3 d, float starGain) {
   // Where this ray meets the firmament, relative to the origin. Stable near the wall: q is exact
   // from the CPU and the root is taken without cancellation.

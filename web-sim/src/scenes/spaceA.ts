@@ -58,7 +58,7 @@ export class SpaceAView {
     const ang = Math.asin(Math.min(1, c.R / r));
     bg.uPlanetAng.value = ang;
     bg.uCosPlanet.value = Math.cos(ang);
-    this.lensG = Unfolding.lensStrength(s.u, LENS_G0);
+    this.lensG = Unfolding.lensStrength(s.u, LENS_G0, s.d);
     bg.uLensG.value = this.lensG;
     bg.uSlip.value = this.slip;
   }

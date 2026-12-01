@@ -118,6 +118,9 @@ describe('unfolding family G_u', () => {
     expect(unf.u(-5)).toBe(1);
     expect(unf.u(1e6)).toBeLessThan(1e-9);
     expect(Unfolding.lensStrength(1, 1.5)).toBe(0);
+    // Barely noticeable from the Orbit bookmark (d ~ 7900), negligible far out.
+    expect(Unfolding.lensStrength(0, 1.6, 7900)).toBeLessThan(0.2);
+    expect(Unfolding.lensStrength(0, 1.6, 50000)).toBeLessThan(0.005);
   });
 });
 

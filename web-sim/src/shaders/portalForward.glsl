@@ -55,6 +55,8 @@ uniform sampler2D uColorTex;
 uniform float uExtent;
 uniform float uTexel;   // plane units per texel
 uniform float uClip;    // 1: clip to the horizon aperture (Space A view), 0: none (Space B)
+#define BODY_COUNT 11
+uniform vec4 uBodyPR[BODY_COUNT]; // Julianos-local body centres + radii (shared with cosmos.glsl)
 
 in vec3 vRender;
 in vec2 vPlane;
@@ -72,7 +74,19 @@ float heightAt(vec2 p) {
 
 void main() {
   #include <logdepthbuf_fragment>
-  if (uClip > 0.5 && !insideAperture(normalize(vRender))) discard;
+  if (uClip > 0.5) {
+    vec3 dir = normalize(vRender);
+    if (!insideAperture(dir)) discard;
+    // A body between the eye and the planet (Nirn, a moon...) hides it.
+    float tFrag = length(vRender);
+    for (int i = 0; i < BODY_COUNT; i++) {
+      vec3 c = uBodyPR[i].xyz + uSphereC; // relative to the eye (uSphereC = -eye)
+      float r = uBodyPR[i].w;
+      float b = dot(c, dir);
+      vec3 cr = cross(c, dir);
+      if (b > 0.0 && dot(cr, cr) < r * r && b - sqrt(r * r - dot(cr, cr)) < tFrag) discard;
+    }
+  }
 
   vec3 L = normalize(vLightB);
   vec3 V = normalize(vViewB);

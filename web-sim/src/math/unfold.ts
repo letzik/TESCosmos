@@ -116,9 +116,13 @@ export class Unfolding {
     return [x[0] + s.bEye[0], x[1] + s.bEye[1], x[2] + s.bEye[2]];
   }
 
-  /** Lensing strength g(u) = g0 (1 - u)^2: fades out so the crossing is clean. */
-  static lensStrength(u: number, g0: number): number {
-    return g0 * (1 - u) * (1 - u);
+  /**
+   * Lensing strength g = g0 (1 - u)^2 / (1 + (d / D_lens)^2): it fades out towards the horizon (so
+   * the crossing is clean) and with distance (barely noticeable from orbit, gone further out).
+   */
+  static lensStrength(u: number, g0: number, d = 0, lensDistance = 2500): number {
+    const far = d / lensDistance;
+    return (g0 * (1 - u) * (1 - u)) / (1 + far * far);
   }
 }
 

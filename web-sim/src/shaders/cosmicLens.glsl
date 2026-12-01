@@ -30,6 +30,14 @@ void main() {
 
   float cd = dot(d, uPlanetDir);
   bool inDisk = cd > uCosPlanet;
+  // A body in front of the planet (e.g. Nirn between us and Julianos) hides the disk, its
+  // atmosphere and its lensing: draw the plain sky there.
+  float tBody = nearestBodyT(uEyeA, d);
+  float tPlanet = max(dot(uSphereC, d), 0.0) - uR;
+  if (tBody < tPlanet) {
+    fragColor = linearToOutputTexel(vec4(acesTonemap(sky(uEyeA, d, 1.0)), 1.0));
+    return;
+  }
   float theta = acos(clamp(cd, -1.0, 1.0));
 
   vec3 src = d;
