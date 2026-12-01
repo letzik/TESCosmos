@@ -9,11 +9,16 @@ export interface Telemetry {
   lens: number;
   speed: number;
   fps: number;
+  time: string;
+  paused: boolean;
 }
 
 export interface HudHandlers {
   onBookmark(index: number): void;
   onAuto(on: boolean): void;
+  onTimeShift(hours: number): void;
+  onTimePause(): void;
+  onTimeRate(rate: number): void;
 }
 
 const fmt = (x: number, digits = 1) =>
@@ -42,9 +47,20 @@ export class Hud {
           <dt>lens g</dt><dd data-k="lens"></dd>
           <dt>speed</dt><dd data-k="speed"></dd>
           <dt>fps</dt><dd data-k="fps"></dd>
+          <dt>time</dt><dd data-k="time"></dd>
         </dl>
+        <div class="time">
+          <button data-t="-1" title="−1 h ([)">−1h</button>
+          <button data-t="pause" title="pause / resume (P)">⏯</button>
+          <button data-t="+1" title="+1 h (])">+1h</button>
+          <select title="day speed">
+            <option value="0.1" selected>4 min/day</option>
+            <option value="0.4">1 min/day</option>
+            <option value="2.4">10 s/day</option>
+          </select>
+        </div>
         <label class="auto"><input type="checkbox" id="auto" /> auto-traverse</label>
-        <p class="help">Click to fly · WASD · Space / C (Ctrl) up-down · Shift boost · Q/E roll · wheel speed · 1–${bookmarks.length} bookmarks</p>
+        <p class="help">Click to fly · WASD · Space / C (Ctrl) up-down · Shift boost · Q/E roll · wheel speed · 1–${bookmarks.length} bookmarks · [ ] time · P pause</p>
       </details>
       <div id="bookmarks" class="dock"></div>
       <div id="flash"></div>
@@ -66,7 +82,14 @@ export class Hud {
       b.addEventListener('click', () => handlers.onBookmark(i));
       bar.append(b);
     });
+    document.querySelectorAll<HTMLButtonElement>('#telemetry .time button').forEach((b) =>
+      b.addEventListener('click', () => (b.dataset.t === 'pause' ? handlers.onTimePause() : handlers.onTimeShift(Number(b.dataset.t)))),
+    );
+    q<HTMLSelectElement>('#telemetry .time select').addEventListener('change', (e) => handlers.onTimeRate(Number((e.target as HTMLSelectElement).value)));
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'BracketLeft') handlers.onTimeShift(-1);
+      if (e.code === 'BracketRight') handlers.onTimeShift(1);
+      if (e.code === 'KeyP') handlers.onTimePause();
       const n = Number(e.key);
       if (Number.isInteger(n) && n >= 1 && n <= bookmarks.length) handlers.onBookmark(n - 1);
     });
@@ -107,5 +130,6 @@ export class Hud {
     r.lens.textContent = t.lens.toFixed(3);
     r.speed.textContent = fmt(t.speed, 1);
     r.fps.textContent = t.fps.toFixed(0);
+    r.time.textContent = t.paused ? `${t.time} ⏸` : t.time;
   }
 }

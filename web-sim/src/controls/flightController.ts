@@ -102,7 +102,7 @@ export class FlightController {
     this.moveTo(add(this.eye, [local.x, local.y, local.z]));
   }
 
-  /** Scripted descent: orbit -> pole -> through the horizon -> above the landing site, look up. */
+  /** Scripted descent: orbit -> pole -> through the horizon -> above the landing site, look at the sky. */
   private updateAuto(dt: number): void {
     const k = 1 - Math.exp(-dt / 2.2);
     if (this.space === 'A') {
@@ -121,12 +121,12 @@ export class FlightController {
     const target: Vec3 = [lx, this.opts.ground(lx, lz) + 30, lz];
     const toTarget = sub(target, this.eye);
     this.moveTo(add(this.eye, scale(toTarget, k * 0.6)));
-    // Turn to the zenith portal once the descent has nearly settled.
+    // Once the descent has nearly settled, tilt up to take in the sky.
     const lookUp = 1 - THREE.MathUtils.smoothstep(Math.hypot(...toTarget), 4, 45);
-    const zenith = normalize(sub([0, this.cosmo.zenithHeight, 0], this.eye));
     const horizonDir: Vec3 = [0.85, 0, -0.52];
-    const dir = normalize(add(scale(horizonDir, 1 - lookUp), scale(zenith, lookUp)));
-    this.slerpTowards(dir, lookUp > 0.5 ? [0, 0, -1] : [0, 1, 0], dt);
+    const skyward: Vec3 = normalize([0.85, 1.1, -0.52]);
+    const dir = normalize(add(scale(horizonDir, 1 - lookUp), scale(skyward, lookUp)));
+    this.slerpTowards(dir, [0, 1, 0], dt);
   }
 
   private slerpTowards(dir: Vec3, up: Vec3, dt: number): void {

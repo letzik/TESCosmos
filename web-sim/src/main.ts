@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { FlightController, type Bookmark } from './controls/flightController';
 import { Cosmology, DEFAULT_COSMOLOGY } from './math/cosmology';
 import { DEFAULT_GEOGRAPHY, Geography } from './math/geography';
-import { SkyPortal } from './math/skyPortal';
+import { DayCycle } from './math/daycycle';
 import { Unfolding } from './math/unfold';
 import { type Vec3, add, normalize, scale } from './math/vec';
 import { SpaceAView } from './scenes/spaceA';
@@ -29,7 +29,7 @@ function startSimulation(): void {
   const cosmo = new Cosmology(DEFAULT_COSMOLOGY);
   const geo = new Geography({ ...DEFAULT_GEOGRAPHY, seed });
   const unfold = new Unfolding(cosmo);
-  const portal = new SkyPortal(cosmo);
+  const day = new DayCycle(10);
   const tex = bakeGeoTextures(geo);
   console.info(`[aurbis] geography baked in ${tex.bakeMs.toFixed(0)} ms`);
 
@@ -48,7 +48,6 @@ function startSimulation(): void {
   const spireA = cosmo.horizonPointFromPlane(spire.x, spire.z);
   const above = (dir: Vec3, d: number): Vec3 => scale(normalize(dir), R + d);
   const groundB = (x: number, z: number) => Math.max(geo.height(x, z), 0);
-  const zenith: Vec3 = [0, cosmo.zenithHeight, 0];
 
   const bookmarks: Bookmark[] = [
     { name: 'Orbit', space: 'A', eye: [5200, 3400, 6400], lookAt: [0, 0, 0] },
@@ -56,8 +55,8 @@ function startSimulation(): void {
     { name: 'Approach', space: 'A', eye: above([0.15, 1, 0.25], 700), lookAt: [0, 0, 0], up: [0, 0, -1] },
     { name: 'Skim', space: 'A', eye: above([0.02, 1, 0.04], 6), lookAt: [spireA[0], R + 2, spireA[2]] },
     { name: 'Under the sky', space: 'B', eye: [20, cosmo.skyHeight - 4, 40], lookAt: [spire.x, 60, spire.z] },
-    { name: 'Zenith portal', space: 'B', eye: [60, groundB(60, 80) + 40, 80], lookAt: zenith, up: [0, 0, -1] },
-    { name: 'Mesa', space: 'B', eye: [mesa.x + 120, groundB(mesa.x + 120, mesa.z - 90) + 30, mesa.z - 90], lookAt: add(zenith, [0, -900, 0]) },
+    { name: 'Sky', space: 'B', eye: [60, groundB(60, 80) + 40, 80], lookAt: [600, groundB(60, 80) + 520, -500] },
+    { name: 'Mesa', space: 'B', eye: [mesa.x + 120, groundB(mesa.x + 120, mesa.z - 90) + 30, mesa.z - 90], lookAt: [mesa.x - 900, 260, mesa.z + 400] },
   ];
 
   const flight = new FlightController(cosmo, canvas, bookmarks[0], { ground: groundB, landing: [60, 80] });
@@ -71,10 +70,13 @@ function startSimulation(): void {
       onAuto: (on) => {
         flight.auto = on;
       },
+      onTimeShift: (h) => day.shift(h),
+      onTimePause: () => (day.paused = !day.paused),
+      onTimeRate: (r) => (day.rate = r),
     },
   );
   flight.bindTouch(hud.stick, hud.knob, hud.up, hud.down, hud.boost);
-  if (import.meta.env.DEV) Object.assign(window, { aurbis: { flight, cosmo, portal, unfold, world } });
+  if (import.meta.env.DEV) Object.assign(window, { aurbis: { flight, cosmo, unfold, world, day } });
   flight.onCross = (space) => hud.flash(space === 'B' ? 'Crossed the horizon → Space B' : 'Crossed the sky → Space A');
 
   const resize = () => {
@@ -94,6 +96,8 @@ function startSimulation(): void {
     fps += (1 / Math.max(dt, 1e-4) - fps) * 0.05;
 
     flight.update(dt);
+    day.update(dt);
+    world.setSky(day.sun, day.moonSpin);
     const drawH = renderer.getDrawingBufferSize(size).y;
     let u: number;
     let lens = 0;
@@ -107,14 +111,13 @@ function startSimulation(): void {
       rEff = s.rEff;
       lambda = cosmo.jacobianToB(scale(normalize(flight.eye), R)).lambda;
     } else {
-      const p = portal.state(flight.eye);
-      viewB.update(p, flight.orientation, drawH);
-      u = p.u;
-      lambda = 1 / p.lambdaA;
+      viewB.update(flight.eye, flight.orientation, drawH);
+      u = 1;
+      lambda = 1 / cosmo.jacobianToA(flight.eye).lambda;
     }
     renderer.render(world.scene, world.camera);
 
     hud.setAuto(flight.auto);
-    hud.update({ space: flight.space, d: flight.horizonDistance, u, rEff, lambda, lens, speed: flight.speed, fps });
+    hud.update({ space: flight.space, d: flight.horizonDistance, u, rEff, lambda, lens, speed: flight.speed, fps, time: day.label, paused: day.paused });
   });
 }

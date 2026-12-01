@@ -1,5 +1,5 @@
-// Full-screen Space A background: the cosmos (cosmos.glsl) with exterior gravitational lensing and
-// a photon ring OUTSIDE the horizon disk, and the atmosphere shell (ray-marched through G_u^-1)
+// Full-screen Space A background: the cosmos (cosmos.glsl) with exterior gravitational lensing
+// OUTSIDE the horizon disk (no photon-ring outline, by design choice), and the atmosphere shell (ray-marched through G_u^-1)
 // INSIDE it. The portal terrain is drawn on top.
 
 //#VERTEX
@@ -34,14 +34,9 @@ void main() {
     float tl = length(t);
     if (tl > 1e-6) src = uPlanetDir * cos(beta) + (t / tl) * sin(beta);
   }
-  vec3 col = sky(uEyeA, src);
+  vec3 col = sky(uEyeA, src, 1.0);
 
-  if (!inDisk) {
-    float thetaE = sqrt(uLensG) * uPlanetAng;
-    float w = 0.006 * uPlanetAng + 1.2 * uPixelAngle;
-    float ringOn = smoothstep(1.01, 1.12, thetaE / max(uPlanetAng, 1e-5));
-    col += vec3(1.0, 0.86, 0.68) * exp(-powSafe(abs(theta - thetaE) / w, 2.0)) * 0.22 * ringOn;
-  } else {
+  if (inDisk) {
     // Atmosphere shell: march the chord through the horizon sphere in Space B coordinates.
     float bc = dot(uSphereC, d);
     vec3 cr = cross(uSphereC, d);

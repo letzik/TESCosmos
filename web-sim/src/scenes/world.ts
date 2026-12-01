@@ -4,13 +4,10 @@
 
 import * as THREE from 'three';
 import type { Cosmology } from '../math/cosmology';
-import { type Vec3, normalize } from '../math/vec';
+import { SUN_NOON } from '../math/daycycle';
+import type { Vec3 } from '../math/vec';
 import type { GeoTextures } from '../terrain/geoTextures';
 import { createPortalTerrain } from '../terrain/portalTerrain';
-
-// ~20° from the pole: the continent around the pole is in daylight, the terminator lies out
-// towards the plane's horizon (the globe's far side).
-export const SUN_DIRECTION_A: Vec3 = normalize([0.3, 1, 0.18]);
 
 export interface CelestialBody {
   readonly name: string;
@@ -48,7 +45,7 @@ export class World {
       uRotB: { value: new THREE.Matrix3() },
       uLambdaA: { value: 1 },
       uLambdaB: { value: 1 },
-      uSunA: { value: new THREE.Vector3(...SUN_DIRECTION_A) },
+      uSunA: { value: new THREE.Vector3(...SUN_NOON) },
       uSphereC: { value: new THREE.Vector3() },
       uEyeY: { value: cosmo.skyHeight },
       // cosmos.glsl
@@ -62,6 +59,7 @@ export class World {
       uMasserR: { value: BODIES[1].radius },
       uSecundaPos: { value: new THREE.Vector3(...BODIES[2].position) },
       uSecundaR: { value: BODIES[2].radius },
+      uMoonSpin: { value: 0 },
     };
 
     const tri = new THREE.BufferGeometry();
@@ -88,6 +86,12 @@ export class World {
       depthTest: false,
       depthWrite: false,
     });
+  }
+
+  /** Sun direction (Space A) and lunar decay spin for this frame. */
+  setSky(sun: Vec3, moonSpin: number): void {
+    this.shared.uSunA.value.set(...sun);
+    this.shared.uMoonSpin.value = moonSpin;
   }
 
   /** Camera orientation and the per-frame camera uniforms. */
