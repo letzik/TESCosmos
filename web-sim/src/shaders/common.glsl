@@ -14,11 +14,12 @@ uniform float uLambdaA;  // scale of dPhi^-1 at b_e
 uniform float uLambdaB;  // scale of dPhi at eye
 uniform vec3 uSunA;      // unit sun direction in Space A
 uniform vec3 uSphereC;   // horizon-sphere centre relative to the eye (= -eye)
+uniform float uEyeY;     // eye height in Space B (>= uSkyH while flying in Space A)
 
 const float AUR_PI = 3.14159265358979;
 // Rayleigh-only atmosphere in Space B units (sky plane at uSkyH).
-const vec3 BETA_R = vec3(5.8e-3, 13.5e-3, 33.1e-3) * 0.24;
-const float HS = 36.0;
+const vec3 BETA_R = vec3(5.8e-3, 13.5e-3, 33.1e-3) * 0.3;
+const float HS = 48.0;
 const vec3 SUN_COLOR = vec3(1.0, 0.95, 0.88) * 1.7;
 
 float powSafe(float x, float y) { return pow(max(x, 1e-4), y); }
@@ -53,6 +54,10 @@ vec3 lightB(vec3 b) {
 }
 
 float rayleighPhase(float mu) { return 0.0596831 * (1.0 + mu * mu); }
+
+// In-scatter gain: the orbital value at and above the sky plane, rising to a daylight-sky value
+// deeper in Space B. Equal on both sides of the crossing, so the switch stays seamless.
+float scatterGain(float deep) { return mix(3.0, deep, smoothstep(0.0, 60.0, uSkyH - uEyeY)); }
 
 // Sun transmittance down to height y for a sun at local elevation cosine muS.
 vec3 sunTransmittance(float y, float muS) {

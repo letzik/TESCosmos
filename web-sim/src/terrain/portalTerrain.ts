@@ -55,6 +55,7 @@ export function createPortalTerrain(tex: GeoTextures, shared: Record<string, THR
       uS0: { value: 2 },
       uQ: { value: RING_GROWTH },
       uNA: { value: ANGULAR_SEGMENTS },
+      uClip: { value: 1 },
     },
     side: THREE.DoubleSide,
   });

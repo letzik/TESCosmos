@@ -47,6 +47,7 @@ export class Hud {
         <p class="help">Click to fly · WASD · Space / C (Ctrl) up-down · Shift boost · Q/E roll · wheel speed · 1–${bookmarks.length} bookmarks</p>
       </details>
       <div id="bookmarks" class="dock"></div>
+      <div id="flash"></div>
       <div id="touch">
         <div id="stick"><div id="knob"></div></div>
         <div id="thrust"><button id="t-up">▲</button><button id="t-boost">⚡</button><button id="t-down">▼</button></div>
@@ -80,6 +81,17 @@ export class Hud {
     }
   }
 
+  private flashTimer = 0;
+
+  /** Brief centred notice (e.g. a horizon crossing). */
+  flash(text: string): void {
+    const el = document.querySelector<HTMLDivElement>('#flash')!;
+    el.textContent = text;
+    el.classList.add('on');
+    clearTimeout(this.flashTimer);
+    this.flashTimer = window.setTimeout(() => el.classList.remove('on'), 1800);
+  }
+
   setAuto(on: boolean): void {
     this.autoBox.checked = on;
   }
@@ -87,6 +99,7 @@ export class Hud {
   update(t: Telemetry): void {
     const r = this.rows;
     r.space.textContent = t.space === 'A' ? 'A · Mundus' : 'B · Plane';
+    r.space.dataset.space = t.space;
     r.d.textContent = fmt(t.d, 2);
     r.u.textContent = t.u.toFixed(4);
     r.rEff.textContent = fmt(t.rEff, 0);

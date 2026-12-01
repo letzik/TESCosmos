@@ -1,49 +1,59 @@
-// Unified flight input: desktop pointer-lock WASD (+ Space/Ctrl vertical, Shift boost, Q/E roll,
-// wheel = speed) and touch (drag-to-look anywhere, left virtual joystick, right thrust/boost
-// buttons). Speed adapts to the distance from the horizon so the approach stays controllable.
-//
-// M2 scope: flight stays in Space A and stops at a minimum horizon distance; the reversible
-// crossing into Space B is Milestone 3.
+// Unified flight input across both spaces: desktop pointer-lock WASD (+ Space / C(Ctrl) vertical,
+// Shift boost, Q/E roll, wheel = speed) and touch (drag-to-look anywhere, left virtual joystick,
+// right thrust/boost buttons). Speed scales with the distance to the horizon surface in the
+// current space's own metric (d in Space A, depth below the sky in Space B), which is continuous
+// across the crossing. Crossings are coordinate changes through Phi (see crossing.ts).
 
 import * as THREE from 'three';
 import type { Cosmology } from '../math/cosmology';
-import { type Vec3, add, length, normalize, scale, sub } from '../math/vec';
+import { type Vec3, add, normalize, scale, sub } from '../math/vec';
+import { type Pose, type SpaceId, settle } from './crossing';
 
 export interface Bookmark {
   readonly name: string;
+  readonly space: SpaceId;
   readonly eye: Vec3;
   readonly lookAt: Vec3;
   readonly up?: Vec3;
 }
 
+export interface FlightOptions {
+  /** Ground height in Space B plane coordinates (for collision). */
+  readonly ground: (x: number, z: number) => number;
+  /** Where auto-traverse lands in Space B (plane coordinates). */
+  readonly landing: readonly [number, number];
+}
+
 export class FlightController {
+  space: SpaceId = 'A';
   eye: Vec3;
   readonly orientation = new THREE.Quaternion();
   speedMul = 1;
   auto = false;
-  /** Minimum allowed horizon distance d (Space A units) until the crossing lands in M3. */
-  minHorizonDistance = 0.4;
+  /** Called after every crossing with the new space. */
+  onCross: ((space: SpaceId) => void) | null = null;
 
   private readonly keys = new Set<string>();
   private readonly cosmo: Cosmology;
   private readonly el: HTMLElement;
+  private readonly opts: FlightOptions;
   private lookDX = 0;
   private lookDY = 0;
   private joy = { x: 0, y: 0 };
   private thrust = 0;
   private touchBoost = false;
-  private autoTarget: Vec3;
 
-  constructor(cosmo: Cosmology, el: HTMLElement, start: Bookmark) {
+  constructor(cosmo: Cosmology, el: HTMLElement, start: Bookmark, opts: FlightOptions) {
     this.cosmo = cosmo;
     this.el = el;
+    this.opts = opts;
     this.eye = start.eye;
-    this.autoTarget = [0, cosmo.R + 0.6, 0];
     this.jump(start);
     this.bindDesktop();
   }
 
   jump(b: Bookmark): void {
+    this.space = b.space;
     this.eye = b.eye;
     this.lookAt(b.lookAt, b.up);
   }
@@ -53,14 +63,14 @@ export class FlightController {
     this.orientation.setFromRotationMatrix(m);
   }
 
+  /** Signed distance to the horizon in the current space (negative = Space B depth). */
   get horizonDistance(): number {
-    return this.cosmo.horizonDistance(this.eye);
+    return this.space === 'A' ? this.cosmo.horizonDistance(this.eye) : this.eye[1] - this.cosmo.skyHeight;
   }
 
-  /** Current flight speed (A units / s). */
   get speed(): number {
     const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchBoost ? 6 : 1;
-    return 0.8 * this.speedMul * boost * Math.max(this.horizonDistance, 1.5);
+    return 0.8 * this.speedMul * boost * Math.max(Math.abs(this.horizonDistance), 1.5);
   }
 
   update(dt: number): void {
@@ -70,6 +80,7 @@ export class FlightController {
       const pitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -this.lookDY * rotSpeed);
       this.orientation.multiply(yaw).multiply(pitch);
       this.lookDX = this.lookDY = 0;
+      this.auto = false;
     }
     const roll = (this.keys.has('KeyQ') ? 1 : 0) - (this.keys.has('KeyE') ? 1 : 0);
     if (roll) this.orientation.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll * 1.2 * dt));
@@ -91,26 +102,54 @@ export class FlightController {
     this.moveTo(add(this.eye, [local.x, local.y, local.z]));
   }
 
+  /** Scripted descent: orbit -> pole -> through the horizon -> above the landing site, look up. */
   private updateAuto(dt: number): void {
-    // Exponential approach to a point just above the pole (the Mananaut Beacon), looking at
-    // the planet while far and levelling out towards the horizon near the end.
     const k = 1 - Math.exp(-dt / 2.2);
-    this.moveTo(add(this.eye, scale(sub(this.autoTarget, this.eye), k)));
-    const d = this.horizonDistance;
-    const level = 1 - THREE.MathUtils.smoothstep(d, 8, 120);
-    const toCentre = normalize(scale(this.eye, -1));
+    if (this.space === 'A') {
+      const target: Vec3 = [0, this.cosmo.R - 5, 0];
+      this.moveTo(add(this.eye, scale(sub(target, this.eye), k)));
+      if (this.space === 'A') {
+        const d = this.horizonDistance;
+        const level = 1 - THREE.MathUtils.smoothstep(d, 8, 120);
+        const toCentre = normalize(scale(this.eye, -1));
+        const horizonDir: Vec3 = [0.85, 0, -0.52];
+        this.slerpTowards(normalize(add(scale(toCentre, 1 - level), scale(horizonDir, level))), level > 0.5 ? [0, 1, 0] : [0, 0, -1], dt);
+      }
+      return;
+    }
+    const [lx, lz] = this.opts.landing;
+    const target: Vec3 = [lx, this.opts.ground(lx, lz) + 30, lz];
+    const toTarget = sub(target, this.eye);
+    this.moveTo(add(this.eye, scale(toTarget, k * 0.6)));
+    // Turn to the zenith portal once the descent has nearly settled.
+    const lookUp = 1 - THREE.MathUtils.smoothstep(Math.hypot(...toTarget), 4, 45);
+    const zenith = normalize(sub([0, this.cosmo.zenithHeight, 0], this.eye));
     const horizonDir: Vec3 = [0.85, 0, -0.52];
-    const dir = normalize(add(scale(toCentre, 1 - level), scale(horizonDir, level)));
+    const dir = normalize(add(scale(horizonDir, 1 - lookUp), scale(zenith, lookUp)));
+    this.slerpTowards(dir, lookUp > 0.5 ? [0, 0, -1] : [0, 1, 0], dt);
+  }
+
+  private slerpTowards(dir: Vec3, up: Vec3, dt: number): void {
     const target = new THREE.Quaternion().setFromRotationMatrix(
-      new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...dir), new THREE.Vector3(0, level > 0.5 ? 1 : 0, level > 0.5 ? 0 : -1)),
+      new THREE.Matrix4().lookAt(new THREE.Vector3(), new THREE.Vector3(...dir), new THREE.Vector3(...up)),
     );
     this.orientation.slerp(target, 1 - Math.exp(-dt * 1.5));
   }
 
   private moveTo(p: Vec3): void {
-    const rMin = this.cosmo.R + this.minHorizonDistance;
-    const r = length(p);
-    this.eye = r < rMin ? scale(p, rMin / r) : p;
+    let eye = p;
+    if (this.space === 'B') {
+      const floor = this.opts.ground(eye[0], eye[2]) + 1.5;
+      if (eye[1] < floor) eye = [eye[0], floor, eye[2]];
+    }
+    const pose: Pose = { space: this.space, eye, orientation: this.orientation };
+    const next = settle(this.cosmo, pose);
+    if (next.space !== this.space) {
+      this.space = next.space;
+      this.orientation.copy(next.orientation);
+      this.onCross?.(next.space);
+    }
+    this.eye = next.eye;
   }
 
   // ---- input --------------------------------------------------------------------------
@@ -129,6 +168,7 @@ export class FlightController {
     window.addEventListener('keydown', (e) => {
       if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
       this.keys.add(e.code);
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC'].includes(e.code)) this.auto = false;
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -173,6 +213,7 @@ export class FlightController {
     const setKnob = (x: number, y: number) => {
       knob.style.transform = `translate(${x}px, ${y}px)`;
       this.joy = { x: x / radius, y: -y / radius };
+      if (x || y) this.auto = false;
     };
     stick.addEventListener('pointerdown', (e) => {
       id = e.pointerId;
@@ -205,8 +246,8 @@ export class FlightController {
       btn.addEventListener('pointerup', off);
       btn.addEventListener('pointercancel', off);
     };
-    hold(up, () => (this.thrust = 1), () => (this.thrust = 0));
-    hold(down, () => (this.thrust = -1), () => (this.thrust = 0));
+    hold(up, () => ((this.thrust = 1), (this.auto = false)), () => (this.thrust = 0));
+    hold(down, () => ((this.thrust = -1), (this.auto = false)), () => (this.thrust = 0));
     hold(boost, () => (this.touchBoost = true), () => (this.touchBoost = false));
   }
 }

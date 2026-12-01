@@ -54,6 +54,7 @@ uniform sampler2D uHeightTex;
 uniform sampler2D uColorTex;
 uniform float uExtent;
 uniform float uTexel;   // plane units per texel
+uniform float uClip;    // 1: clip to the horizon aperture (Space A view), 0: none (Space B)
 
 in vec3 vRender;
 in vec2 vPlane;
@@ -71,7 +72,7 @@ float heightAt(vec2 p) {
 
 void main() {
   #include <logdepthbuf_fragment>
-  if (!insideAperture(normalize(vRender))) discard;
+  if (uClip > 0.5 && !insideAperture(normalize(vRender))) discard;
 
   vec3 L = normalize(vLightB);
   vec3 V = normalize(vViewB);
@@ -120,11 +121,33 @@ void main() {
     col += spec * fres * SUN_COLOR * Ts * step(0.0, dot(n, L));
   }
 
-  // Aerial perspective: air column between the surface and the sky plane along the view.
-  float mu = max(V.y, 0.0);
-  vec3 T = exp(-BETA_R * airColumn(y0, mu));
-  float phase = rayleighPhase(dot(V, L));
-  vec3 inscatter = (1.0 - T) * (SUN_COLOR * Ts * phase * 3.0 + skyAmbient * 0.35);
+  // Aerial perspective: air between the surface and the eye (Space B) or the sky plane (Space A).
+  float column;
+  if (uEyeY >= uSkyH) {
+    column = airColumn(y0, max(V.y, 0.0));
+  } else {
+    float yTop = uEyeY;
+    float dy = yTop - y0;
+    column = abs(dy) < 1.0 ? vDist * exp(-y0 / HS) : vDist * HS * (exp(-y0 / HS) - exp(-yTop / HS)) / dy;
+  }
+  vec3 T = exp(-BETA_R * column);
+  // Light the haze along the view path (4 samples within a capped distance), like the sky pass
+  // does, instead of at the surface point: far Space B terrain can lie past the terminator. The
+  // averaging fades in with depth below the sky, so the crossing stays seamless.
+  float deep = smoothstep(0.0, 15.0, uSkyH - uEyeY);
+  float reach = min(vDist, 2500.0);
+  vec3 dirR = normalize(vRender);
+  vec3 sunHaze = vec3(0.0);
+  vec3 ambHaze = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec3 bh = uBEye + dirR * reach * (0.125 + 0.25 * float(i));
+    vec3 Lh = lightB(bh);
+    sunHaze += sunTransmittance(max(bh.y, 0.0), Lh.y) * rayleighPhase(dot(-dirR, Lh)) * 0.25;
+    ambHaze += (vec3(0.10, 0.16, 0.28) * smoothstep(-0.15, 0.2, Lh.y) + vec3(0.004, 0.006, 0.012)) * 0.25;
+  }
+  sunHaze = mix(Ts * rayleighPhase(dot(V, L)), sunHaze, deep);
+  ambHaze = mix(skyAmbient, ambHaze, deep);
+  vec3 inscatter = (1.0 - T) * (SUN_COLOR * sunHaze * scatterGain(9.0) + ambHaze * 0.35);
   col = col * T + inscatter;
 
   fragColor = linearToOutputTexel(vec4(acesTonemap(col), 1.0));

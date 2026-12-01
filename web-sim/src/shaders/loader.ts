@@ -6,16 +6,18 @@ export interface ShaderPair {
   readonly fragmentShader: string;
 }
 
-export function loadShader(source: string): ShaderPair {
+/** extras: additional GLSL chunks appended after the common helpers in the fragment stage. */
+export function loadShader(source: string, extras: readonly string[] = []): ShaderPair {
   const v = source.indexOf('//#VERTEX');
   const f = source.indexOf('//#FRAGMENT');
   if (v < 0 || f < 0 || f < v) throw new Error('shader must contain //#VERTEX then //#FRAGMENT');
   const vertex = source.slice(v + '//#VERTEX'.length, f);
   const fragment = source.slice(f + '//#FRAGMENT'.length);
   // three's <common> chunk (needed by logdepthbuf) must precede our helpers when included.
-  const withCommon = (body: string) => {
+  const withCommon = (body: string, chunks: readonly string[]) => {
     const marker = '#include <common>';
-    return body.includes(marker) ? body.replace(marker, `${marker}\n${common}`) : `${common}\n${body}`;
+    const lib = [common, ...chunks].join('\n');
+    return body.includes(marker) ? body.replace(marker, `${marker}\n${lib}`) : `${lib}\n${body}`;
   };
-  return { vertexShader: withCommon(vertex), fragmentShader: withCommon(fragment) };
+  return { vertexShader: withCommon(vertex, []), fragmentShader: withCommon(fragment, extras) };
 }
