@@ -56,6 +56,12 @@ export function createPortalTerrain(tex: GeoTextures, shared: Record<string, THR
       uQ: { value: RING_GROWTH },
       uNA: { value: ANGULAR_SEGMENTS },
       uClip: { value: 1 },
+      uSurface: { value: 0 },
+      uMoonTex: { value: null },
+      uMoonTint: { value: new THREE.Vector3(1, 1, 1) },
+      uDecaySeed: { value: 0 },
+      uWaterShallow: { value: new THREE.Vector3(0.03, 0.16, 0.24) },
+      uWaterDeep: { value: new THREE.Vector3(0.008, 0.03, 0.08) },
     },
     side: THREE.DoubleSide,
   });

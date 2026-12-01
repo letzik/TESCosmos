@@ -1,12 +1,16 @@
 // One Three.js scene serves both spaces: a full-screen background pass (Space A cosmos with
 // lensing, or the Space B day/night sky) and the shared portal terrain. Rendering is
 // camera-relative: the camera stays at the origin and only rotates. The Mundus star system
-// (cosmos/mundus.ts) is placed per frame in Julianos-local coordinates, turning with its day.
+// (cosmos/mundus.ts) is placed per frame in the active plane's local frame (canonical units,
+// turning with its day); every other plane is a body painted from its orbital albedo.
 
 import * as THREE from 'three';
 import type { Cosmology } from '../math/cosmology';
 import { SUN_NOON } from '../math/daycycle';
-import { BODIES, FIRMAMENT_RADIUS, JULIANOS, MAGNUS, localToMundusMatrix, serpentStars, toLocal } from '../cosmos/mundus';
+import { BODIES, FIRMAMENT_RADIUS, MAGNUS, serpentStars } from '../cosmos/mundus';
+import type { PlaneWorld } from '../worlds/planeWorld';
+import { GROUND_CENTRE, GROUND_RADIUS, type WorldManager } from '../worlds/manager';
+import { planeByName } from '../worlds/registry';
 import { type CatalogueStar, holeOf } from '../cosmos/catalogue';
 import { STAR_TEX_GAIN, bakeConstellationTexture } from '../cosmos/starChart';
 import { type Vec3, length, normalize, sub } from '../math/vec';
@@ -16,6 +20,7 @@ import type { GeoTextures } from '../terrain/geoTextures';
 import { createPortalTerrain } from '../terrain/portalTerrain';
 
 const STYLE_CODE = { nirn: 0, deadMoon: 1, planet: 2 } as const;
+const lin = (c: readonly number[]) => new THREE.Vector3(c[0] ** 2.2, c[1] ** 2.2, c[2] ** 2.2);
 
 export const m3 = (m: readonly number[]) => new THREE.Matrix3().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
 
@@ -28,7 +33,7 @@ export class World {
   readonly background: THREE.Mesh;
   readonly cosmo: Cosmology;
 
-  constructor(cosmo: Cosmology, tex: GeoTextures) {
+  constructor(cosmo: Cosmology, tex: GeoTextures, private readonly worlds: WorldManager) {
     this.cosmo = cosmo;
     this.shared = {
       uR: { value: cosmo.R },
@@ -43,19 +48,23 @@ export class World {
       uSunA: { value: new THREE.Vector3(...SUN_NOON) },
       uSphereC: { value: new THREE.Vector3() },
       uEyeY: { value: cosmo.skyHeight },
+      uAir: { value: 1 },
+      uGroundC: { value: new THREE.Vector3(...GROUND_CENTRE) },
+      uGroundR: { value: GROUND_RADIUS },
       // cosmos.glsl
       uCamRot: { value: new THREE.Matrix3() },
       uTanHalfFov: { value: 1 },
       uAspect: { value: 1 },
       uPixelAngle: { value: 0.001 },
       uSkyRot: { value: new THREE.Matrix3() },
-      uJulianosM: { value: new THREE.Vector3(...JULIANOS) },
       uFirmamentR: { value: FIRMAMENT_RADIUS },
       uStarTex: { value: bakeConstellationTexture() },
       uStarTexGain: { value: STAR_TEX_GAIN },
-      uMoonSpin: { value: 0 },
       uBodyPR: { value: BODIES.map(() => new THREE.Vector4()) },
       uBodyC1: { value: BODIES.map((b) => new THREE.Vector4(...b.color, STYLE_CODE[b.style])) },
+      uBodyRot: { value: BODIES.map(() => new THREE.Matrix3()) },
+      uBodyX: { value: BODIES.map(() => new THREE.Vector4()) },
+      uAlbedo: { value: null },
       uBodyC2: { value: BODIES.map((b) => new THREE.Vector3(...b.color2)) },
       uBodySun: { value: BODIES.map(() => new THREE.Vector3()) },
       uSerpent: { value: Array.from({ length: 7 }, () => new THREE.Vector3()) },
@@ -74,8 +83,30 @@ export class World {
     this.background.renderOrder = -1;
     this.scene.add(this.background);
 
+    this.shared.uAlbedo.value = worlds.albedo;
     this.terrain = createPortalTerrain(tex, this.shared);
     this.scene.add(this.terrain);
+  }
+
+  /** Points the terrain at a plane's surface (baked geography or a dead moon's sphere map). */
+  setTerrain(p: PlaneWorld): void {
+    const tu = this.terrainUniforms;
+    this.shared.uAir.value = p.def.atmosphere ? 1 : 0;
+    if (p.def.kind === 'dead') {
+      tu.uSurface.value = 1;
+      tu.uMoonTex.value = this.worlds.moonMap(p)!.texture;
+      tu.uMoonTint.value.set(...(p.def.tint ?? [1, 1, 1]));
+      tu.uDecaySeed.value = p.def.decaySeed ?? 0;
+      return;
+    }
+    const t = this.worlds.terrainTextures(p)!;
+    tu.uSurface.value = 0;
+    tu.uHeightTex.value = t.height;
+    tu.uColorTex.value = t.color;
+    tu.uExtent.value = t.extent;
+    tu.uTexel.value = (2 * t.extent) / (t.size - 1);
+    tu.uWaterShallow.value.copy(lin(p.def.palette!.ocean));
+    tu.uWaterDeep.value.copy(lin(p.def.palette!.deepOcean));
   }
 
   get terrainUniforms(): Record<string, THREE.IUniform> {
@@ -94,19 +125,41 @@ export class World {
   }
 
   /**
-   * Places the Mundus system for a time of day: Julianos's spin turns the firmament (stars and
-   * Magnus) and the bodies into Julianos-local coordinates.
+   * Places the Mundus system in the active plane's local frame at a moment (total Julianos hours):
+   * its spin turns the firmament (stars and Magnus) and every body; other planes are drawn as
+   * their sea-level spheres, painted in their own turning frames.
    */
-  setSky(hours: number, totalHours: number, moonSpin: number): void {
+  setSky(active: PlaneWorld, totalHours: number): void {
     const s = this.shared;
-    s.uSkyRot.value.copy(m3(localToMundusMatrix(hours)));
-    const magnus = toLocal(MAGNUS, hours);
+    s.uSkyRot.value.copy(m3(active.localToMundusMatrix(totalHours)));
+    const magnus = active.toLocal(MAGNUS, totalHours);
     s.uSunA.value.set(...normalize(magnus));
-    s.uMoonSpin.value = moonSpin;
+    const toBody = (pl: PlaneWorld) => {
+      const c = (e: Vec3) => pl.dirToLocal(active.dirFromLocal(e, totalHours), totalHours);
+      const c0 = c([1, 0, 0]);
+      const c1 = c([0, 1, 0]);
+      const c2 = c([0, 0, 1]);
+      return [c0[0], c1[0], c2[0], c0[1], c1[1], c2[1], c0[2], c1[2], c2[2]];
+    };
     BODIES.forEach((b, i) => {
-      const p = toLocal(b.position, hours);
-      s.uBodyPR.value[i].set(p[0], p[1], p[2], b.radius);
-      s.uBodySun.value[i].set(...normalize(sub(magnus, p)));
+      const pl = planeByName(b.name);
+      let centre: Vec3;
+      let radius: number;
+      if (pl === active) {
+        centre = [0, 0, 0];
+        radius = 0;
+      } else if (pl) {
+        centre = active.toLocal(pl.fromLocal(GROUND_CENTRE, totalHours), totalHours);
+        radius = (GROUND_RADIUS * pl.sigma) / active.sigma;
+        s.uBodyRot.value[i].copy(m3(toBody(pl)));
+        s.uBodyX.value[i].set(this.worlds.index(pl), pl.def.atmosphere ? 1 : 0, pl.def.decaySeed ?? 0, 0);
+        s.uBodyC1.value[i].w = pl.def.kind === 'dead' ? 1 : 3;
+      } else {
+        centre = active.toLocal(b.position, totalHours);
+        radius = b.radius / active.sigma;
+      }
+      s.uBodyPR.value[i].set(centre[0], centre[1], centre[2], radius);
+      s.uBodySun.value[i].set(...normalize(sub(magnus, centre)));
     });
     serpentStars(totalHours).forEach((d, i) => s.uSerpent.value[i].set(...d));
   }
@@ -134,12 +187,6 @@ export class World {
       s.uHole.value[i].set(rel[0], rel[1], rel[2], radius);
       s.uHoleCol.value[i].set(star.color[0], star.color[1], star.color[2], star.intensity);
     }
-  }
-
-  /** Julianos-local position of a body at a time of day. */
-  static bodyLocal(name: string, hours: number): Vec3 | null {
-    const b = BODIES.find((x) => x.name === name);
-    return b ? toLocal(b.position, hours) : null;
   }
 
   /** Camera orientation and the per-frame camera uniforms. */

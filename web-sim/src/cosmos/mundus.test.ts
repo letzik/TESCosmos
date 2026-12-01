@@ -24,8 +24,7 @@ const mulRM = (m: number[], v: Vec3): Vec3 => [
 describe('Mundus (lore structure)', () => {
   it('has the eight divine planets (Julianos is home), the moons of Nirn and Baan Dar', () => {
     const names = BODIES.map((b) => b.name);
-    for (const n of ['Akatosh', 'Arkay', 'Dibella', 'Kynareth', 'Mara', 'Stendarr', 'Zenithar']) expect(names).toContain(n);
-    expect(names).not.toContain('Julianos');
+    for (const n of ['Akatosh', 'Arkay', 'Dibella', 'Julianos', 'Kynareth', 'Mara', 'Stendarr', 'Zenithar']) expect(names).toContain(n);
     for (const n of ['Nirn', 'Masser', 'Secunda', 'Baan Dar']) expect(names).toContain(n);
   });
 

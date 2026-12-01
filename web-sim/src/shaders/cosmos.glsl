@@ -12,15 +12,16 @@ uniform float uTanHalfFov;
 uniform float uAspect;
 uniform float uPixelAngle;
 uniform mat3 uSkyRot;        // Julianos-local -> Mundus frame
-uniform vec3 uJulianosM;     // Julianos centre in the Mundus frame
 uniform float uFirmamentR;
 uniform sampler2D uStarTex;  // constellation stars, equirectangular, by firmament direction
 uniform float uStarTexGain;
-uniform float uMoonSpin;
 
-#define BODY_COUNT 11
-uniform vec4 uBodyPR[BODY_COUNT];   // xyz: Julianos-local centre, w: radius
-uniform vec4 uBodyC1[BODY_COUNT];   // rgb: base colour, a: style (0 Nirn, 1 dead moon, 2 planet)
+#define BODY_COUNT 12
+uniform vec4 uBodyPR[BODY_COUNT];   // xyz: centre in the active plane's local frame, w: radius
+uniform vec4 uBodyC1[BODY_COUNT];   // rgb: base colour, a: style (0 Nirn, 1 dead moon, 2 planet, 3 living plane)
+uniform mat3 uBodyRot[BODY_COUNT];  // active-local -> body-local rotation (planes)
+uniform vec4 uBodyX[BODY_COUNT];    // planes: x = albedo layer, y = atmosphere, z = decay seed
+uniform highp sampler2DArray uAlbedo;
 uniform vec3 uBodyC2[BODY_COUNT];   // secondary colour
 uniform vec3 uBodySun[BODY_COUNT];  // unit direction from the body to Magnus (local)
 uniform vec3 uSerpent[7];           // unstar directions (Mundus frame)
@@ -84,16 +85,16 @@ vec4 body(vec3 rd, vec3 c, float r, int i) {
     col += vec3(0.25, 0.45, 1.0) * powSafe(1.0 - max(dot(n, -rd), 0.0), 3.0) * nl * 0.8;
     return vec4(col, t);
   }
-  if (style < 1.5) {
-    // Dead moon: the decaying skin turns with the spin; decayed patches are holes.
-    float a = uMoonSpin * (1.0 + 0.37 * float(i)) + seed;
-    float ca = cos(a), sa = sin(a);
-    vec3 m = vec3(ca * n.x + sa * n.z, n.y, -sa * n.x + ca * n.z);
-    float skin = m.x + (fbm3(m * 4.0 + seed) - 0.5) * 0.7;
-    float decay = smoothstep(0.45, 0.62, fbm3(m * 7.0 + seed * 3.0));
-    float alive = smoothstep(-0.05, 0.08, skin) * (1.0 - decay * 0.85);
-    if (alive < 0.5) return vec4(0.0, 0.0, 0.0, -1.0);
-    return vec4(col1 * (0.55 + 0.45 * fbm3(m * 3.0 - 1.0)) * 1.1, t);
+  if (style > 0.5 && style < 1.5 || style > 2.5) {
+    // A plane seen as a body: its sea-level sphere, painted from its orbital albedo in its own
+    // turning frame. Dead moons (style 1) have holes where the skin has died.
+    vec3 nu = normalize(uBodyRot[i] * n);
+    if (style < 1.5 && !moonAlive(nu, uBodyX[i].z)) return vec4(0.0, 0.0, 0.0, -1.0);
+    vec3 alb = texture(uAlbedo, vec3(equirectUV(nu), uBodyX[i].x)).rgb;
+    alb = pow(max(alb, vec3(1e-4)), vec3(2.2));
+    vec3 col = alb * (nl * SUN_COLOR + 0.004);
+    if (uBodyX[i].y > 0.5) col += vec3(0.25, 0.45, 1.0) * powSafe(1.0 - max(dot(n, -rd), 0.0), 3.0) * nl * 0.5;
+    return vec4(col, t);
   }
   // A god's plane seen as a planet: banded, sunlit, with a faint divine glow.
   float band = 0.5 + 0.5 * sin(n.y * 9.0 + (fbm3(n * 3.0 + seed) - 0.5) * 6.0);

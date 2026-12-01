@@ -23,6 +23,11 @@ out highp vec4 fragColor;
 
 void main() {
   vec3 d = cameraRay(vNdc);
+  if (uAir < 0.5) {
+    // Airless (a dead moon): the Void and its stars by day and by night, the sun a hard disk.
+    fragColor = linearToOutputTexel(vec4(acesTonemap(sky(uDomeAEye, normalize(uDomeRot * d), 1.0)), 1.0));
+    return;
+  }
 
   // Atmosphere from the eye to the sky plane. Near-horizontal paths are capped: beyond a few
   // thousand units the plane runs into its night side (the globe's far side).

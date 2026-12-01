@@ -44,9 +44,9 @@ describe('voyage in the Mundus frame', () => {
   });
 
   it('finds the nearest surface', () => {
-    expect(nearestSurface(scale(normalize(JULIANOS), length(JULIANOS) + 2000), 1000).name).toBe('Julianos');
-    expect(nearestSurface([0, 0, 6000], 1000).name).toBe('Nirn');
-    expect(nearestSurface([0, FIRMAMENT_RADIUS - 50, 0], 1000)).toEqual({ distance: 50, name: 'Firmament' });
+    expect(nearestSurface(scale(normalize(JULIANOS), length(JULIANOS) + 2000)).name).toBe('Julianos');
+    expect(nearestSurface([0, 0, 6000]).name).toBe('Nirn');
+    expect(nearestSurface([0, FIRMAMENT_RADIUS - 50, 0])).toEqual({ distance: 50, name: 'Firmament' });
   });
 
   it('keeps a voyager out of the god-planes', () => {

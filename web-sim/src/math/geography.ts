@@ -59,10 +59,12 @@ export interface GeoSample {
 
 export class Geography {
   readonly params: GeographyParams;
-  readonly landmarks = LANDMARKS;
+  /** The four observation landmarks exist on Julianos only. */
+  readonly landmarks: readonly Landmark[];
 
-  constructor(params: GeographyParams = DEFAULT_GEOGRAPHY) {
+  constructor(params: GeographyParams = DEFAULT_GEOGRAPHY, withLandmarks = true) {
     this.params = params;
+    this.landmarks = withLandmarks ? LANDMARKS : [];
   }
 
   height(x: number, z: number): number {
@@ -93,7 +95,7 @@ export class Geography {
 
     // Landmarks always sit on land (the caldera carves its lake afterwards).
     let stamp = 0;
-    for (const lm of LANDMARKS) {
+    for (const lm of this.landmarks) {
       const dx = x - lm.x;
       const dz = z - lm.z;
       const t = Math.sqrt(dx * dx + dz * dz) / lm.radius;

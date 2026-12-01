@@ -6,19 +6,21 @@
 import * as THREE from 'three';
 import { FlightController, type Bookmark } from './controls/flightController';
 import { Cosmology, DEFAULT_COSMOLOGY } from './math/cosmology';
-import { DEFAULT_GEOGRAPHY, Geography } from './math/geography';
+import { DEFAULT_GEOGRAPHY } from './math/geography';
 import { DayCycle } from './math/daycycle';
 import { Unfolding } from './math/unfold';
 import { type Vec3, add, normalize, scale, sub } from './math/vec';
 import { SpaceAView } from './scenes/spaceA';
 import { SpaceBView } from './scenes/spaceB';
 import { World } from './scenes/world';
-import { BODIES, FIRMAMENT_RADIUS, fromLocal, spin, toLocal } from './cosmos/mundus';
+import { BODIES, FIRMAMENT_RADIUS } from './cosmos/mundus';
+import { WorldManager } from './worlds/manager';
+import type { PlaneWorld } from './worlds/planeWorld';
+import { planeByName } from './worlds/registry';
 import { holeApproachPoint, holeOf, pickStar, starByName, visibleHoles } from './cosmos/catalogue';
 import { SLIPSTREAM_DEPTH, slipstreamDepth } from './cosmos/voyage';
 import { HOLE_COUNT } from './scenes/world';
 import { StarChartOverlay } from './cosmos/starChart';
-import { bakeGeoTextures } from './terrain/geoTextures';
 import { Hud } from './ui/hud';
 
 const params = new URLSearchParams(location.search);
@@ -26,23 +28,29 @@ const params = new URLSearchParams(location.search);
 if (params.get('view') === 'geo') {
   void import('./debug/geoViewer');
 } else {
-  startSimulation();
+  void startSimulation();
 }
 
-function startSimulation(): void {
+async function startSimulation(): Promise<void> {
   const seed = Number(params.get('seed') ?? DEFAULT_GEOGRAPHY.seed) | 0;
   const cosmo = new Cosmology(DEFAULT_COSMOLOGY);
-  const geo = new Geography({ ...DEFAULT_GEOGRAPHY, seed });
+  const worlds = await WorldManager.create(seed);
+  const julianos = planeByName('Julianos')!;
+  const geo = worlds.geography(julianos)!;
   const unfold = new Unfolding(cosmo);
   const day = new DayCycle(10);
-  const tex = bakeGeoTextures(geo);
-  console.info(`[aurbis] geography baked in ${tex.bakeMs.toFixed(0)} ms`);
+  const tex = worlds.terrainTextures(julianos)!;
 
   const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
-  const world = new World(cosmo, tex);
+  const world = new World(cosmo, tex, worlds);
+  world.setTerrain(julianos);
+  const activate = (p: PlaneWorld) => {
+    worlds.active = p;
+    world.setTerrain(p);
+  };
   const viewA = new SpaceAView(world);
   const viewB = new SpaceBView(world);
 
@@ -53,11 +61,18 @@ function startSimulation(): void {
   const spireA = cosmo.horizonPointFromPlane(spire.x, spire.z);
   const above = (dir: Vec3, d: number): Vec3 => scale(normalize(dir), R + d);
   const groundB = (x: number, z: number) => Math.max(geo.height(x, z), 0);
+  const moonGround = (name: string) => worlds.ground(planeByName(name)!, 60, 80);
 
   // Bookmarks are built when chosen: Space A positions are Julianos-local, and the sky turns with
   // the day, so views of other bodies are aimed at their current positions. `hour` sets the time.
-  const nirnNow = () => toLocal([0, 0, 0], day.hours);
-  const bookmarkDefs: { name: string; hour?: number; make: () => Bookmark }[] = [
+  const nirnNow = () => julianos.toLocal([0, 0, 0], day.totalHours);
+  const nearPlane = (name: string, dist: number, side: Vec3): Bookmark => {
+    const p = planeByName(name)!;
+    const eye = add(p.def.centreM, scale(normalize(side), p.def.radius * dist));
+    return { name, space: 'M', eye, lookAt: p.def.centreM };
+  };
+  // `hour` is Julianos time; `localHour` sets the bookmark plane's own time of day.
+  const bookmarkDefs: { name: string; hour?: number; localHour?: number; plane?: string; make: () => Bookmark }[] = [
     { name: 'Orbit', make: () => ({ name: 'Orbit', space: 'A', eye: [5200, 3400, 6400], lookAt: [0, 0, 0] }) },
     {
       name: 'Rim lensing',
@@ -75,6 +90,20 @@ function startSimulation(): void {
       name: 'Night sky',
       hour: 23,
       make: () => ({ name: 'Night sky', space: 'B', eye: [60, groundB(60, 80) + 40, 80], lookAt: [-400, groundB(60, 80) + 700, 900] }),
+    },
+    { name: 'Masser', make: () => nearPlane('Masser', 6, [0.4, 0.5, -0.8]) },
+    {
+      name: 'On Masser',
+      plane: 'Masser',
+      localHour: 9.5,
+      make: () => ({ name: 'On Masser', space: 'B', eye: [60, moonGround('Masser') + 25, 80], lookAt: [700, moonGround('Masser') + 60, -300] }),
+    },
+    { name: 'Secunda', make: () => nearPlane('Secunda', 6, [-0.6, 0.4, -0.7]) },
+    {
+      name: 'On Secunda',
+      plane: 'Secunda',
+      localHour: 10.5,
+      make: () => ({ name: 'On Secunda', space: 'B', eye: [60, moonGround('Secunda') + 25, 80], lookAt: [-600, moonGround('Secunda') + 80, 500] }),
     },
     {
       name: 'Mundus',
@@ -103,11 +132,29 @@ function startSimulation(): void {
   const jumpTo = (i: number) => {
     const def = bookmarkDefs[i];
     if (def.hour !== undefined) day.totalHours = Math.floor(day.totalHours / 24) * 24 + def.hour;
+    if (def.localHour !== undefined && def.plane) {
+      const p = planeByName(def.plane)!;
+      day.totalHours = (def.localHour - p.def.spinPhase) / p.def.spinRate;
+    }
+    const b = def.make();
+    if (b.space !== 'M') {
+      const p = planeByName(def.plane ?? 'Julianos')!;
+      if (p !== worlds.active) activate(p);
+    }
     flight.auto = false;
-    flight.jump(def.make());
+    flight.jump(b);
   };
 
-  const flight = new FlightController(cosmo, canvas, bookmarkDefs[0].make(), { ground: groundB, landing: [60, 80], clock: () => day.hours });
+  const flight = new FlightController(cosmo, canvas, bookmarkDefs[0].make(), {
+    ground: (x, z) => worlds.ground(worlds.active, x, z),
+    landing: [60, 80],
+    clock: () => day.totalHours,
+    worlds,
+    onActivate: (p) => {
+      world.setTerrain(p);
+      hud.flash(`Planefall: ${p.name}`);
+    },
+  });
   const hud = new Hud(
     bookmarkDefs.map((b) => b.name),
     {
@@ -132,7 +179,7 @@ function startSimulation(): void {
     const f = new THREE.Vector3(0, 0, -1).applyQuaternion(pose.orientation);
     let dA: Vec3 = [f.x, f.y, f.z];
     if (pose.space === 'B') dA = cosmo.jacobianToA(pose.eye).rotate(dA);
-    return spin(dA, 24 - day.hours);
+    return worlds.active.dirFromLocal(dA, day.totalHours);
   };
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyT') {
@@ -166,11 +213,13 @@ function startSimulation(): void {
 
     flight.update(dt);
     day.update(dt);
-    world.setSky(day.hours, day.totalHours, day.moonSpin);
+    const active = worlds.active;
+    const total = day.totalHours;
+    world.setSky(active, total);
     const pose = flight.renderPose();
     // Sky origin: the eye (A / M) or Phi^-1(eye) (B), in Julianos-local A and in the Mundus frame.
     const originA: Vec3 = pose.space === 'B' ? cosmo.toA(pose.eye) : pose.eye;
-    const originM: Vec3 = flight.space === 'M' ? flight.eye : fromLocal(originA, day.hours);
+    const originM: Vec3 = flight.space === 'M' ? flight.eye : active.fromLocal(originA, total);
     world.setFirmament(originM, visibleHoles(originM, HOLE_COUNT, flight.target ?? undefined), now / 1000);
     const depth = flight.space === 'M' ? slipstreamDepth(flight.eye) : 0;
     viewA.slip = flight.acclimation.distortion(depth);
@@ -203,14 +252,14 @@ function startSimulation(): void {
     const target = flight.target;
     chart.draw(
       world.camera,
-      (dirM) => dirTo(toLocal(scale(dirM, FIRMAMENT_RADIUS), day.hours)),
+      (dirM) => dirTo(active.toLocal(scale(dirM, FIRMAMENT_RADIUS), total)),
       (name) => {
         const b = BODIES.find((x) => x.name === name);
-        return b ? dirTo(toLocal(b.position, day.hours)) : null;
+        return b && b.name !== active.name ? dirTo(active.toLocal(b.position, total)) : null;
       },
       target
         ? {
-            dir: dirTo(toLocal(holeOf(target).centre, day.hours)),
+            dir: dirTo(active.toLocal(holeOf(target).centre, total)),
             label: `${target.name} · ${formatDistance(Math.hypot(...sub(holeOf(target).centre, originM)))}`,
           }
         : null,
@@ -226,15 +275,21 @@ function startSimulation(): void {
       lens,
       speed: flight.speed,
       fps,
-      time: day.label,
+      time: `${active.name} ${clockLabel(active.hours(total))}`,
       paused: day.paused,
       wall: FIRMAMENT_RADIUS - Math.hypot(...originM),
       acclimation: depth > 0 || flight.acclimation.level > 0 ? flight.acclimation.level : null,
       target: target?.name ?? null,
+      plane: active.name,
     });
   });
 }
 
 function formatDistance(d: number): string {
   return d >= 1e5 ? `${(d / 1e6).toFixed(2)} M` : d >= 1e3 ? `${(d / 1e3).toFixed(1)} k` : d.toFixed(0);
+}
+
+function clockLabel(h: number): string {
+  const hh = Math.floor(h);
+  return `${String(hh).padStart(2, '0')}:${String(Math.floor((h - hh) * 60)).padStart(2, '0')}`;
 }

@@ -11,6 +11,9 @@ uniform vec2 uCenter;   // grid centre in plane coordinates (sub-eye footprint)
 uniform float uS0;      // first ring spacing
 uniform float uQ;       // ring growth ratio
 uniform float uNA;      // angular segments
+uniform float uSurface; // 0: baked living geography, 1: dead moon (sphere map unrolled through Phi)
+uniform sampler2D uMoonTex;
+uniform vec3 uMoonTint;
 
 in vec2 aGrid;          // (ring index, angular index)
 
@@ -31,8 +34,14 @@ void main() {
   float r = k < 0.5 ? 0.0 : uS0 * (powSafe(uQ, k) - 1.0) / (uQ - 1.0);
   float a = aGrid.y * (2.0 * AUR_PI / uNA);
   vec2 p = uCenter + r * vec2(cos(a), sin(a));
-  float h = sampleHeight(p);
-  vec3 b = vec3(p.x, max(h, 0.0), p.y);
+  float h;
+  if (uSurface > 0.5) {
+    vec3 c = textureLod(uMoonTex, equirectUV(planeToNu(p)), MOON_RELIEF_LOD).rgb * uMoonTint;
+    h = moonHeightOf(c);
+  } else {
+    h = sampleHeight(p);
+  }
+  vec3 b = vec3(p.x, uSurface > 0.5 ? h : max(h, 0.0), p.y);
   vec3 x = b - uBEye;
   vec3 pr = uLambdaA * (uRotA * sct(uBeta, x));
 
@@ -55,8 +64,14 @@ uniform sampler2D uColorTex;
 uniform float uExtent;
 uniform float uTexel;   // plane units per texel
 uniform float uClip;    // 1: clip to the horizon aperture (Space A view), 0: none (Space B)
-#define BODY_COUNT 11
-uniform vec4 uBodyPR[BODY_COUNT]; // Julianos-local body centres + radii (shared with cosmos.glsl)
+#define BODY_COUNT 12
+uniform vec4 uBodyPR[BODY_COUNT]; // body centres + radii in the active plane's frame (shared with cosmos.glsl)
+uniform float uSurface;
+uniform sampler2D uMoonTex;
+uniform vec3 uMoonTint;
+uniform float uDecaySeed;
+uniform vec3 uWaterShallow;
+uniform vec3 uWaterDeep;
 
 in vec3 vRender;
 in vec2 vPlane;
@@ -90,15 +105,29 @@ void main() {
 
   vec3 L = normalize(vLightB);
   vec3 V = normalize(vViewB);
-  bool water = vH < 0.0;
+  bool moon = uSurface > 0.5;
+  bool water = !moon && vH < 0.0;
 
   vec3 n;
   vec3 albedo;
-  if (water) {
+  if (moon) {
+    // Dead moon: its sphere map unrolled through Phi; decayed skin is a hole into the Void.
+    vec3 nu = planeToNu(vPlane);
+    if (!moonAlive(nu, uDecaySeed)) discard;
+    float e = 6.0;
+    float hl = moonHeightOf(textureLod(uMoonTex, equirectUV(planeToNu(vPlane - vec2(e, 0.0))), MOON_RELIEF_LOD).rgb * uMoonTint);
+    float hr = moonHeightOf(textureLod(uMoonTex, equirectUV(planeToNu(vPlane + vec2(e, 0.0))), MOON_RELIEF_LOD).rgb * uMoonTint);
+    float hd = moonHeightOf(textureLod(uMoonTex, equirectUV(planeToNu(vPlane - vec2(0.0, e))), MOON_RELIEF_LOD).rgb * uMoonTint);
+    float hu = moonHeightOf(textureLod(uMoonTex, equirectUV(planeToNu(vPlane + vec2(0.0, e))), MOON_RELIEF_LOD).rgb * uMoonTint);
+    n = normalize(vec3(hl - hr, 2.0 * e, hd - hu));
+    albedo = texture(uMoonTex, equirectUV(nu)).rgb * uMoonTint;
+    albedo = pow(max(albedo, vec3(1e-4)), vec3(2.2));
+    albedo *= 0.85 + 0.3 * vnoise3(vec3(vPlane * 0.08, 2.0));
+  } else if (water) {
     vec2 rip = vec2(vnoise3(vec3(vPlane * 0.08, 1.3)) - 0.5, vnoise3(vec3(vPlane * 0.08, 7.1)) - 0.5);
     n = normalize(vec3(rip.x * 0.08, 1.0, rip.y * 0.08));
     float depth = smoothstep(0.0, 110.0, -vH);
-    albedo = mix(vec3(0.03, 0.16, 0.24), vec3(0.008, 0.03, 0.08), depth);
+    albedo = mix(uWaterShallow, uWaterDeep, depth);
   } else {
     float e = uTexel;
     float hl = heightAt(vPlane - vec2(e, 0.0));
@@ -121,8 +150,8 @@ void main() {
   }
 
   float y0 = max(vH, 0.0);
-  vec3 Ts = sunTransmittance(y0, L.y);
-  vec3 skyAmbient = vec3(0.10, 0.16, 0.28) * smoothstep(-0.15, 0.2, L.y) + vec3(0.004, 0.006, 0.012);
+  vec3 Ts = uAir > 0.5 ? sunTransmittance(y0, L.y) : vec3(smoothstep(-0.02, 0.03, L.y));
+  vec3 skyAmbient = (vec3(0.10, 0.16, 0.28) * smoothstep(-0.15, 0.2, L.y) * uAir + vec3(0.004, 0.006, 0.012));
   float ndl = max(dot(n, L), 0.0);
   vec3 col = albedo * (ndl * SUN_COLOR * Ts + skyAmbient * (0.55 + 0.45 * n.y));
 
@@ -162,7 +191,7 @@ void main() {
   sunHaze = mix(Ts * rayleighPhase(dot(V, L)), sunHaze, deep);
   ambHaze = mix(skyAmbient, ambHaze, deep);
   vec3 inscatter = (1.0 - T) * (SUN_COLOR * sunHaze * scatterGain(9.0) + ambHaze * 0.35);
-  col = col * T + inscatter;
+  if (uAir > 0.5) col = col * T + inscatter;
 
   fragColor = linearToOutputTexel(vec4(acesTonemap(col), 1.0));
 }

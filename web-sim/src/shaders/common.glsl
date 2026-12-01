@@ -15,6 +15,9 @@ uniform float uLambdaB;  // scale of dPhi at eye
 uniform vec3 uSunA;      // unit sun direction in Space A
 uniform vec3 uSphereC;   // horizon-sphere centre relative to the eye (= -eye)
 uniform float uEyeY;     // eye height in Space B (>= uSkyH while flying in Space A)
+uniform float uAir;      // 1: the active plane has an atmosphere; 0: airless (dead moons)
+uniform vec3 uGroundC;   // sea-level sphere (Phi^-1 of y_B = 0), canonical local units
+uniform float uGroundR;
 
 const float AUR_PI = 3.14159265358979;
 // Rayleigh-only atmosphere in Space B units (sky plane at uSkyH).
@@ -114,3 +117,32 @@ float fbm3(vec3 p) {
   }
   return s;
 }
+
+// ---- Planes (Milestone 10) -------------------------------------------------------------
+
+vec2 equirectUV(vec3 d) {
+  return vec2(atan(d.z, d.x) / (2.0 * AUR_PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / AUR_PI);
+}
+
+// Sea-level direction nu (from uGroundC) of a Space B plane point: Phi^-1(x, 0, z).
+vec3 planeToNu(vec2 p) {
+  vec3 w = vec3(p.x, uYOff, p.y);
+  vec3 g = vec3(0.0, -uR, 0.0) + (4.0 * uR * uR) * w / dot(w, w);
+  return normalize(g - uGroundC);
+}
+
+// A dead moon's skin (Kirkbride, "Cosmology"): a ragged cap (about a quarter) has decayed, and decayed
+// patches are holes through which the stars show. Shared by the body shader and the terrain so the
+// holes seen from afar are the holes one walks around. The hemisphere axis keeps the landing
+// region (the plane's origin, nu ~ +y) intact.
+bool moonAlive(vec3 nu, float seed) {
+  float skin = dot(nu, vec3(0.6, 0.8, 0.0)) + 0.45 + (fbm3(nu * 4.0 + seed) - 0.5) * 0.7;
+  float decay = smoothstep(0.45, 0.62, fbm3(nu * 7.0 + seed * 3.0));
+  return smoothstep(-0.05, 0.08, skin) * (1.0 - decay * 0.85) >= 0.5;
+}
+
+float moonHeightOf(vec3 c) {
+  return (dot(c, vec3(0.2126, 0.7152, 0.0722)) - 0.45) * 40.0;
+}
+// Relief comes from a blurred level of the sphere map (mip 3 of 2048 = 256 px), like the CPU copy.
+const float MOON_RELIEF_LOD = 3.0;

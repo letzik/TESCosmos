@@ -7,7 +7,7 @@
 // may go only as deep into it as one's acclimation allows, and acclimation grows while inside.
 
 import { type Vec3, distance, length, normalize, scale, sub } from '../math/vec';
-import { BODIES, FIRMAMENT_RADIUS, JULIANOS } from './mundus';
+import { BODIES, FIRMAMENT_RADIUS } from './mundus';
 
 export const SLIPSTREAM_DEPTH = 1.0e5;
 /** Seconds of dwelling in the Slipstream for full acclimation. */
@@ -21,8 +21,8 @@ export interface SurfaceInfo {
   readonly name: string;
 }
 
-export function nearestSurface(pM: Vec3, horizonRadius: number): SurfaceInfo {
-  let best: SurfaceInfo = { distance: distance(pM, JULIANOS) - horizonRadius, name: 'Julianos' };
+export function nearestSurface(pM: Vec3): SurfaceInfo {
+  let best: SurfaceInfo = { distance: Infinity, name: '' };
   for (const b of BODIES) {
     const d = distance(pM, b.position) - b.radius;
     if (d < best.distance) best = { distance: d, name: b.name };

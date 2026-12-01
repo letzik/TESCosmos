@@ -175,6 +175,7 @@ export const BODIES: readonly Body[] = [
   { name: 'Nirn', parent: '', position: [0, 0, 0], radius: 5200, color: [0.1, 0.3, 0.5], color2: [0.4, 0.34, 0.22], style: 'nirn' },
   { name: 'Masser', parent: 'Nirn', position: [7000, 2500, 9000], radius: 900, color: [1.0, 0.72, 0.6], color2: [1.0, 0.72, 0.6], style: 'deadMoon' },
   { name: 'Secunda', parent: 'Nirn', position: [-5000, 4000, 8000], radius: 420, color: [0.92, 0.94, 1.0], color2: [0.92, 0.94, 1.0], style: 'deadMoon' },
+  { name: 'Julianos', parent: '', position: JULIANOS, radius: 1000, color: [0.42, 0.58, 0.26], color2: [0.07, 0.25, 0.45], style: 'planet' },
   { name: 'Stendarr', parent: 'Julianos', position: near(JULIANOS, [-7000, 6500, -6000]), radius: 650, color: [0.78, 0.82, 0.9], color2: [0.55, 0.62, 0.75], style: 'planet' },
   { name: 'Akatosh', parent: '', position: AKATOSH, radius: 1800, color: [1.0, 0.86, 0.55], color2: [1.0, 0.98, 0.9], style: 'planet' },
   { name: 'Arkay', parent: '', position: ARKAY, radius: 1100, color: [0.62, 0.66, 0.74], color2: [0.32, 0.34, 0.4], style: 'planet' },

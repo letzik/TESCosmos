@@ -50,7 +50,7 @@ void main() {
   }
   vec3 col = sky(uEyeA, src, 1.0);
 
-  if (inDisk) {
+  if (inDisk && uAir > 0.5) {
     // Atmosphere shell: march the chord through the horizon sphere in Space B coordinates.
     float bc = dot(uSphereC, d);
     vec3 cr = cross(uSphereC, d);

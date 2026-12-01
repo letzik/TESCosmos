@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { BIOME_COLORS, Biome, type Geography, WORLD_HALF_EXTENT } from '../math/geography';
 import { mix, smoothstep } from '../math/noise';
+import type { Palette } from '../worlds/planeWorld';
 
 export interface GeoTextures {
   readonly height: THREE.DataTexture;
@@ -13,7 +14,7 @@ export interface GeoTextures {
   readonly bakeMs: number;
 }
 
-export function bakeGeoTextures(geo: Geography, size = 1024, extent = WORLD_HALF_EXTENT + 350): GeoTextures {
+export function bakeGeoTextures(geo: Geography, size = 1024, extent = WORLD_HALF_EXTENT + 350, palette?: Palette): GeoTextures {
   const t0 = performance.now();
   const heights = new Uint16Array(size * size);
   const colors = new Uint8Array(size * size * 4);
@@ -25,7 +26,7 @@ export function bakeGeoTextures(geo: Geography, size = 1024, extent = WORLD_HALF
       const s = geo.sample(x, z);
       const k = j * size + i;
       heights[k] = THREE.DataUtils.toHalfFloat(s.height);
-      const c = displayColor(s.height, s.moisture, geo.params.maxHeight);
+      const c = displayColor(s.height, s.moisture, geo.params.maxHeight, palette);
       colors[k * 4] = Math.round(c[0] * 255);
       colors[k * 4 + 1] = Math.round(c[1] * 255);
       colors[k * 4 + 2] = Math.round(c[2] * 255);
@@ -52,11 +53,19 @@ const lerp3 = (a: RGB, b: RGB, t: number): RGB => [mix(a[0], b[0], t), mix(a[1],
  * Smooth display palette (sRGB-authored). Biome classes stay discrete for gameplay/Track B
  * splatmaps; for rendering they are blended across their thresholds to avoid texel staircases.
  */
-export function displayColor(h: number, moisture: number, maxHeight: number): RGB {
-  const C = BIOME_COLORS;
-  if (h <= 0) return C[Biome.Ocean];
-  const veg = lerp3(C[Biome.Grassland], C[Biome.Forest], smoothstep(0.45, 0.65, moisture));
-  let c = lerp3(C[Biome.Beach], veg, smoothstep(1, 7, h));
-  c = lerp3(c, C[Biome.Rock], smoothstep(maxHeight * 0.52, maxHeight * 0.66, h));
-  return lerp3(c, C[Biome.Snow], smoothstep(maxHeight * 0.78, maxHeight * 0.86, h));
+export function displayColor(h: number, moisture: number, maxHeight: number, palette?: Palette): RGB {
+  const C = palette ?? {
+    deepOcean: BIOME_COLORS[Biome.DeepOcean],
+    ocean: BIOME_COLORS[Biome.Ocean],
+    beach: BIOME_COLORS[Biome.Beach],
+    grass: BIOME_COLORS[Biome.Grassland],
+    forest: BIOME_COLORS[Biome.Forest],
+    rock: BIOME_COLORS[Biome.Rock],
+    snow: BIOME_COLORS[Biome.Snow],
+  };
+  if (h <= 0) return lerp3(C.ocean, C.deepOcean, smoothstep(0, 110, -h));
+  const veg = lerp3(C.grass, C.forest, smoothstep(0.45, 0.65, moisture));
+  let c = lerp3(C.beach, veg, smoothstep(1, 7, h));
+  c = lerp3(c, C.rock, smoothstep(maxHeight * 0.52, maxHeight * 0.66, h));
+  return lerp3(c, C.snow, smoothstep(maxHeight * 0.78, maxHeight * 0.86, h));
 }

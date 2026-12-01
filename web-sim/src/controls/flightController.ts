@@ -4,29 +4,25 @@
 // current space's own metric (d in Space A, depth below the sky in Space B), which is continuous
 // across the crossing. Crossings are coordinate changes through Phi (see crossing.ts).
 //
-// A third frame, 'M' (Milestone 7), is the non-rotating Mundus frame for voyages far from Julianos:
-// beyond VOYAGE_RADIUS the pose switches from Julianos-local A (which turns with the planet's day)
-// to M, an exact rigid change of frame. There, speed scales with the distance to the nearest
-// surface, the god-planes are solid, and the Slipstream gates the approach to the firmament.
+// A third frame, 'M' (Milestone 7), is the non-rotating Mundus frame for voyages between planes:
+// beyond VOYAGE_RADIUS (canonical units) the pose leaves the active plane's local frame A (which
+// turns with that plane's day) for M, an exact similarity change of frame; within a plane's
+// activation radius it hands over to that plane (Milestone 10). In M, speed scales with the
+// distance to the nearest surface, bodies are solid, and the Slipstream gates the firmament.
 
 import * as THREE from 'three';
 import { type CatalogueStar, holeApproachPoint, holeOf } from '../cosmos/catalogue';
-import { JULIANOS, fromLocal, spinAngle, toLocal } from '../cosmos/mundus';
 import { Acclimation, constrain, nearestSurface, slipstreamDepth } from '../cosmos/voyage';
 import type { Cosmology } from '../math/cosmology';
-import { SUN_AXIS } from '../math/daycycle';
-import { type Vec3, add, distance, length, normalize, scale, sub } from '../math/vec';
+import { type Vec3, add, length, normalize, scale, sub } from '../math/vec';
+import type { WorldManager } from '../worlds/manager';
+import type { PlaneWorld } from '../worlds/planeWorld';
 import { type Pose, type SpaceId, settle } from './crossing';
 
 export type FlightSpace = SpaceId | 'M';
 
-/** Beyond this distance from Julianos (Space A units) the voyage continues in the Mundus frame. */
+/** Beyond this distance from the active plane (canonical units) the voyage continues in the Mundus frame. */
 export const VOYAGE_RADIUS = 30000;
-
-/** Rotation taking Mundus-frame vectors to Julianos-local at a time of day. */
-export function spinQuaternion(hours: number): THREE.Quaternion {
-  return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...SUN_AXIS), spinAngle(hours));
-}
 
 export interface Bookmark {
   readonly name: string;
@@ -44,8 +40,11 @@ export interface FlightOptions {
   readonly ground: (x: number, z: number) => number;
   /** Where auto-traverse lands in Space B (plane coordinates). */
   readonly landing: readonly [number, number];
-  /** Julianos time of day (hours), for the A <-> M change of frame. */
+  /** Global clock (total Julianos hours), for the A <-> M change of frame. */
   readonly clock: () => number;
+  readonly worlds: WorldManager;
+  /** Called when a plane becomes active (before the pose switches into it). */
+  readonly onActivate: (p: PlaneWorld) => void;
 }
 
 export class FlightController {
@@ -94,23 +93,24 @@ export class FlightController {
 
   /** Signed distance to the horizon in the current space (negative = Space B depth); in M, to the nearest surface. */
   get horizonDistance(): number {
-    if (this.space === 'M') return nearestSurface(this.eye, this.cosmo.R).distance;
+    if (this.space === 'M') return nearestSurface(this.eye).distance;
     return this.space === 'A' ? this.cosmo.horizonDistance(this.eye) : this.eye[1] - this.cosmo.skyHeight;
   }
 
   /** The eye in the Mundus frame, whatever the current space (B maps through Phi^-1 first). */
   get eyeM(): Vec3 {
-    const h = this.opts.clock();
+    const t = this.opts.clock();
     if (this.space === 'M') return this.eye;
     const a = this.space === 'A' ? this.eye : this.cosmo.toA(this.eye);
-    return fromLocal(a, h);
+    return this.opts.worlds.active.fromLocal(a, t);
   }
 
   /** Render pose in Julianos-local Space A / Space B: what the views consume. */
   renderPose(): { space: SpaceId; eye: Vec3; orientation: THREE.Quaternion } {
     if (this.space !== 'M') return { space: this.space, eye: this.eye, orientation: this.orientation };
-    const h = this.opts.clock();
-    return { space: 'A', eye: toLocal(this.eye, h), orientation: spinQuaternion(h).multiply(this.orientation) };
+    const t = this.opts.clock();
+    const p = this.opts.worlds.active;
+    return { space: 'A', eye: p.toLocal(this.eye, t), orientation: p.spinQuaternion(t).multiply(this.orientation) };
   }
 
   get speed(): number {
@@ -180,7 +180,7 @@ export class FlightController {
   private updateVoyage(dt: number): void {
     const star = this.target!;
     const goalM = holeApproachPoint(star);
-    const h = this.opts.clock();
+    const t = this.opts.clock();
     const step = 3 * this.speed * dt;
     if (this.space === 'B') {
       this.moveTo(add(this.eye, [0, step, 0]));
@@ -188,7 +188,7 @@ export class FlightController {
       return;
     }
     if (this.space === 'A') {
-      const goal = toLocal(goalM, h);
+      const goal = this.opts.worlds.active.toLocal(goalM, t);
       const out = normalize(this.eye);
       const toGoal = normalize(sub(goal, this.eye));
       // Climb away from the planet first so the straight line never cuts through it.
@@ -218,23 +218,27 @@ export class FlightController {
   /** Moves the eye, applying collisions and every crossing / change of frame. */
   moveTo(p: Vec3): void {
     if (this.space === 'M') {
-      const eye = constrain(p, this.acclimation);
-      if (distance(eye, JULIANOS) < VOYAGE_RADIUS * 0.8) {
-        const h = this.opts.clock();
+      const enter = this.opts.worlds.planeToEnter(p);
+      if (enter) {
+        // Hand over to the plane: an exact similarity (its centre, scale and spin).
+        const t = this.opts.clock();
+        this.opts.worlds.active = enter;
+        this.opts.onActivate(enter);
         this.space = 'A';
-        this.eye = toLocal(eye, h);
-        this.orientation.premultiply(spinQuaternion(h));
+        this.eye = enter.toLocal(p, t);
+        this.orientation.premultiply(enter.spinQuaternion(t));
         this.onCross?.('A');
       } else {
-        this.eye = eye;
+        this.eye = constrain(p, this.acclimation);
       }
       return;
     }
     if (this.space === 'A' && length(p) > VOYAGE_RADIUS) {
-      const h = this.opts.clock();
+      const t = this.opts.clock();
+      const active = this.opts.worlds.active;
       this.space = 'M';
-      this.eye = fromLocal(p, h);
-      this.orientation.premultiply(spinQuaternion(h).invert());
+      this.eye = active.fromLocal(p, t);
+      this.orientation.premultiply(active.spinQuaternion(t).invert());
       this.onCross?.('M');
       return;
     }

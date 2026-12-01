@@ -16,6 +16,8 @@ export interface Telemetry {
   /** Slipstream acclimation 0..1, or null when not relevant. */
   acclimation: number | null;
   target: string | null;
+  /** The active plane. */
+  plane: string;
 }
 
 export interface HudHandlers {
@@ -129,7 +131,7 @@ export class Hud {
 
   update(t: Telemetry): void {
     const r = this.rows;
-    r.space.textContent = t.space === 'A' ? 'A · Julianos orbit' : t.space === 'M' ? 'M · Mundus void' : 'B · Plane';
+    r.space.textContent = t.space === 'A' ? `A · ${t.plane} orbit` : t.space === 'M' ? 'M · Mundus void' : `B · ${t.plane}`;
     r.space.dataset.space = t.space;
     r.d.textContent = fmt(t.d, 2);
     r.u.textContent = t.u.toFixed(4);
