@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { type Vec3, dot, normalize } from '../math/vec';
 import { CATALOGUE } from './catalogue';
 import { BODIES, CONSTELLATIONS, HOME_PLANE } from './mundus';
+import { RIM_RADIUS, SPOKES, oblivionSectors, wheelPoint } from './wheel';
 
 export const STAR_TEX_W = 2048;
 export const STAR_TEX_H = 1024;
@@ -75,9 +76,30 @@ export function bakeConstellationTexture(): THREE.DataTexture {
  * Star-chart overlay on a 2D canvas. Directions are given by the caller in render space (camera
  * at the origin), so it works the same in Space A and Space B.
  */
+type Project = (d: Vec3) => [number, number] | null;
+
+/** Polyline through projected points, broken where it goes behind the camera. */
+function polyline(ctx: CanvasRenderingContext2D, pts: (readonly [number, number] | null)[]): void {
+  ctx.beginPath();
+  let pen = false;
+  for (const p of pts) {
+    if (!p) {
+      pen = false;
+      continue;
+    }
+    if (pen) ctx.lineTo(p[0], p[1]);
+    else ctx.moveTo(p[0], p[1]);
+    pen = true;
+  }
+  ctx.stroke();
+}
+
 export class StarChartOverlay {
   visible = false;
+  /** Tower-sight (V): the Wheel's spokes, Oblivion's sectors and the rim. */
+  wheel = false;
   private dirty = false;
+  private readonly sectors = oblivionSectors();
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly v = new THREE.Vector3();
@@ -89,6 +111,7 @@ export class StarChartOverlay {
     this.ctx = this.canvas.getContext('2d')!;
     window.addEventListener('keydown', (e) => {
       if (e.code === 'KeyK') this.toggle();
+      if (e.code === 'KeyV') this.wheel = !this.wheel;
     });
   }
 
@@ -106,8 +129,9 @@ export class StarChartOverlay {
     toRender: (dirM: Vec3) => Vec3,
     bodyDir: (name: string) => Vec3 | null,
     target: { dir: Vec3; label: string } | null = null,
+    pointDir: ((pM: Vec3) => Vec3 | null) | null = null,
   ): void {
-    if (!this.visible && !target && !this.dirty) return;
+    if (!this.visible && !target && !this.wheel && !this.dirty) return;
     this.dirty = false;
     const dpr = Math.min(window.devicePixelRatio, 2);
     const w = Math.round(window.innerWidth * dpr);
@@ -127,6 +151,7 @@ export class StarChartOverlay {
     ctx.lineWidth = 1.2 * dpr;
     ctx.font = `${12 * dpr}px ui-sans-serif, system-ui, sans-serif`;
     ctx.textAlign = 'center';
+    if (this.wheel) this.dirty = true;
     if (target) {
       this.dirty = true;
       const p = project(target.dir);
@@ -144,6 +169,7 @@ export class StarChartOverlay {
         ctx.fillText(target.label, p[0], p[1] + r + 14 * dpr);
       }
     }
+    if (this.wheel && pointDir) this.drawWheel(ctx, project, pointDir, dpr);
     if (!this.visible) return;
     for (const c of CONSTELLATIONS) {
       const pts = c.stars.map((s) => project(toRender(s.dir)));
@@ -169,6 +195,58 @@ export class StarChartOverlay {
       const d = bodyDir(b.name);
       const p = d && project(d);
       if (p) ctx.fillText(b.name, p[0], p[1] + 18 * dpr);
+    }
+  }
+  /** Tower-sight: spokes (Nirn to the Aedric planes, labelled with their Towers), Oblivion's Princes, the rim. */
+  private drawWheel(ctx: CanvasRenderingContext2D, project: Project, pointDir: (pM: Vec3) => Vec3 | null, dpr: number): void {
+    const at = (pM: Vec3) => {
+      const d = pointDir(pM);
+      return d ? project(d) : null;
+    };
+    const nirn: Vec3 = [0, 0, 0];
+    const t = performance.now() / 1000;
+    ctx.font = `${11 * dpr}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    // Spokes: Nirn (the hub) to each Aedric plane, labelled with its Tower.
+    for (const s of SPOKES) {
+      const b = BODIES.find((x) => x.name === s.plane)!;
+      const flicker = s.broken ? 0.25 + 0.35 * Math.max(0, Math.sin(t * 7.3) * Math.sin(t * 2.1 + 1)) : 0.6;
+      ctx.strokeStyle = `rgba(255, 205, 120, ${flicker})`;
+      ctx.lineWidth = 1.4 * dpr;
+      if (s.broken) ctx.setLineDash([6 * dpr, 7 * dpr]);
+      const pts = Array.from({ length: 33 }, (_, i) => at([b.position[0] * (i / 32), b.position[1] * (i / 32), b.position[2] * (i / 32)]));
+      polyline(ctx, pts);
+      ctx.setLineDash([]);
+      const mid = at([b.position[0] * 0.62, b.position[1] * 0.62, b.position[2] * 0.62]);
+      if (mid) {
+        ctx.fillStyle = `rgba(255, 220, 160, ${s.broken ? flicker + 0.2 : 0.9})`;
+        ctx.fillText(`${s.tower} ↔ ${s.plane}`, mid[0], mid[1] - 6 * dpr);
+      }
+    }
+    // Oblivion: the Princes in the spaces between the spokes.
+    ctx.fillStyle = 'rgba(210, 120, 255, 0.75)';
+    for (const sec of this.sectors) {
+      const p = at(wheelPoint(sec.angle, 75000));
+      if (p) ctx.fillText(sec.prince, p[0], p[1]);
+    }
+    const missing = at(wheelPoint((300 * Math.PI) / 180, 95000));
+    if (missing) {
+      ctx.fillStyle = 'rgba(200, 200, 200, 0.55)';
+      ctx.fillText('(the Missing God)', missing[0], missing[1]);
+    }
+    // The rim, Aetherius: where the stars are holes.
+    ctx.strokeStyle = 'rgba(150, 200, 255, 0.45)';
+    ctx.lineWidth = 1.2 * dpr;
+    polyline(ctx, Array.from({ length: 181 }, (_, i) => at(wheelPoint((i / 180) * 2 * Math.PI, RIM_RADIUS * 0.999))));
+    const rim = at(wheelPoint(Math.PI * 0.75, RIM_RADIUS * 0.999));
+    if (rim) {
+      ctx.fillStyle = 'rgba(170, 210, 255, 0.85)';
+      ctx.fillText('Aetherius (the rim)', rim[0], rim[1] - 8 * dpr);
+    }
+    const hub = at(nirn);
+    if (hub) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.fillText('Mundus (the hub)', hub[0], hub[1] + 30 * dpr);
     }
   }
 }

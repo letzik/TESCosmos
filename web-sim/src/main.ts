@@ -22,6 +22,7 @@ import { holeApproachPoint, holeOf, pickStar, starByName, visibleHoles } from '.
 import { SLIPSTREAM_DEPTH, slipstreamDepth } from './cosmos/voyage';
 import { HOLE_COUNT } from './scenes/world';
 import { StarChartOverlay } from './cosmos/starChart';
+import { WHEEL_AXIS, wheelPoint } from './cosmos/wheel';
 import { Hud } from './ui/hud';
 
 const params = new URLSearchParams(location.search);
@@ -73,7 +74,7 @@ async function startSimulation(): Promise<void> {
     return { name, space: 'M', eye, lookAt: p.def.centreM };
   };
   // `hour` is Julianos time; `localHour` sets the bookmark plane's own time of day.
-  const bookmarkDefs: { name: string; hour?: number; localHour?: number; plane?: string; make: () => Bookmark }[] = [
+  const bookmarkDefs: { name: string; hour?: number; localHour?: number; plane?: string; wheel?: boolean; make: () => Bookmark }[] = [
     { name: 'Orbit', make: () => ({ name: 'Orbit', space: 'A', eye: [5200, 3400, 6400], lookAt: [0, 0, 0] }) },
     {
       name: 'Rim lensing',
@@ -105,6 +106,23 @@ async function startSimulation(): Promise<void> {
       plane: 'Secunda',
       localHour: 10.5,
       make: () => ({ name: 'On Secunda', space: 'B', eye: [60, moonGround('Secunda') + 25, 80], lookAt: [-600, moonGround('Secunda') + 80, 500] }),
+    },
+    {
+      // The Wheel from its axis: the hub Nirn, the eight spokes, Oblivion between, the rim.
+      name: 'The Wheel',
+      wheel: true,
+      make: () => ({ name: 'The Wheel', space: 'M', eye: scale(WHEEL_AXIS, 300000), lookAt: [0, 0, 0], up: normalize(wheelPoint(0, 1)) }),
+    },
+    {
+      // "Turned on its side, the Wheel is a Tower" (Vivec, Sermon 21): the same system edge-on.
+      name: 'Secret Tower',
+      wheel: true,
+      make: () => {
+        const eye = wheelPoint((330 * Math.PI) / 180, 400000);
+        const view = normalize(scale(eye, -1));
+        const up = normalize([view[1] * WHEEL_AXIS[2] - view[2] * WHEEL_AXIS[1], view[2] * WHEEL_AXIS[0] - view[0] * WHEEL_AXIS[2], view[0] * WHEEL_AXIS[1] - view[1] * WHEEL_AXIS[0]]);
+        return { name: 'Secret Tower', space: 'M', eye, lookAt: [0, 0, 0], up };
+      },
     },
     {
       name: 'Mundus',
@@ -151,6 +169,7 @@ async function startSimulation(): Promise<void> {
       if (plane !== worlds.active) activate(plane);
       else world.setAnchor(plane);
     }
+    if (def.wheel) chart.wheel = true;
     flight.auto = false;
     flight.jump(b);
   };
@@ -283,6 +302,7 @@ async function startSimulation(): Promise<void> {
             label: `${target.name} · ${formatDistance(Math.hypot(...sub(holeOf(target).centre, originM)))}`,
           }
         : null,
+      (pM) => dirTo(active.toLocal(pM, total)),
     );
 
     hud.setAuto(flight.auto);

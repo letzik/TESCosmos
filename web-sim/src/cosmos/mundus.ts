@@ -164,25 +164,30 @@ export function serpentStars(totalHours: number): Vec3[] {
 // --- Bodies ------------------------------------------------------------------------------
 
 const at = (dir: Vec3, dist: number): Vec3 => scale(normalize(dir), dist);
-const near = (parent: Vec3, offset: Vec3): Vec3 => add(parent, offset);
 
+// The Wheel (BRIEF.md §7.2): every Aedric plane lies in the zodiac plane around Nirn, so the
+// system is a wheel seen from the pole and a line, a Tower, seen edge-on. Five primary spokes stand
+// 60° apart (Julianos 0°, Kynareth 60°, Akatosh 120°, Zenithar 180°, Arkay 240°); the satellites
+// keep close to their primaries; the sixth slot (300°) is left empty, the Missing God's absence
+// (our design). zodiacCentre(k) sits at (k - 3) * 30° from Julianos.
+const inWheel = (k: number, dist: number): Vec3 => at(zodiacCentre(k), dist);
 const AKATOSH = at(CONSTELLATIONS[7].centre, 180000);
 const ARKAY = at(CONSTELLATIONS[11].centre, 140000);
-const ZENITHAR = at([-0.55, 0.35, 0.76], 110000);
-const MARA = near(ZENITHAR, [9000, 2500, -6000]);
+const ZENITHAR = inWheel(9, 110000);
+const MARA = inWheel(9.22, 111000);
 
 export const BODIES: readonly Body[] = [
   { name: 'Nirn', parent: '', position: [0, 0, 0], radius: 5200, color: [0.1, 0.3, 0.5], color2: [0.4, 0.34, 0.22], style: 'nirn' },
   { name: 'Masser', parent: 'Nirn', position: [7000, 2500, 9000], radius: 900, color: [1.0, 0.72, 0.6], color2: [1.0, 0.72, 0.6], style: 'deadMoon' },
   { name: 'Secunda', parent: 'Nirn', position: [-5000, 4000, 8000], radius: 420, color: [0.92, 0.94, 1.0], color2: [0.92, 0.94, 1.0], style: 'deadMoon' },
   { name: 'Julianos', parent: '', position: JULIANOS, radius: 1000, color: [0.42, 0.58, 0.26], color2: [0.07, 0.25, 0.45], style: 'planet' },
-  { name: 'Stendarr', parent: 'Julianos', position: near(JULIANOS, [-7000, 6500, -6000]), radius: 650, color: [0.78, 0.82, 0.9], color2: [0.55, 0.62, 0.75], style: 'planet' },
+  { name: 'Stendarr', parent: 'Julianos', position: inWheel(3.45, length(JULIANOS) + 1500), radius: 650, color: [0.78, 0.82, 0.9], color2: [0.55, 0.62, 0.75], style: 'planet' },
   { name: 'Akatosh', parent: '', position: AKATOSH, radius: 1800, color: [1.0, 0.86, 0.55], color2: [1.0, 0.98, 0.9], style: 'planet' },
   { name: 'Arkay', parent: '', position: ARKAY, radius: 1100, color: [0.62, 0.66, 0.74], color2: [0.32, 0.34, 0.4], style: 'planet' },
-  { name: 'Kynareth', parent: '', position: at([0.35, 0.8, -0.48], 90000), radius: 1300, color: [0.7, 0.9, 1.0], color2: [0.95, 0.98, 1.0], style: 'planet' },
+  { name: 'Kynareth', parent: '', position: inWheel(5, 90000), radius: 1300, color: [0.7, 0.9, 1.0], color2: [0.95, 0.98, 1.0], style: 'planet' },
   { name: 'Zenithar', parent: '', position: ZENITHAR, radius: 1500, color: [0.72, 0.52, 0.3], color2: [0.95, 0.8, 0.45], style: 'planet' },
   { name: 'Mara', parent: 'Zenithar', position: MARA, radius: 600, color: [0.95, 0.62, 0.6], color2: [0.98, 0.85, 0.8], style: 'planet' },
-  { name: 'Dibella', parent: 'Mara', position: near(MARA, [-2600, 900, 1800]), radius: 260, color: [1.0, 0.85, 0.92], color2: [0.95, 0.75, 0.95], style: 'planet' },
+  { name: 'Dibella', parent: 'Mara', position: inWheel(9.27, 112500), radius: 260, color: [1.0, 0.85, 0.92], color2: [0.95, 0.75, 0.95], style: 'planet' },
   { name: 'Baan Dar', parent: '', position: at([0.8, -0.3, -0.52], 60000), radius: 380, color: [0.35, 0.3, 0.38], color2: [0.6, 0.45, 0.25], style: 'planet' },
 ];
 
