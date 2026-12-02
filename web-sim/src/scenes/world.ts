@@ -11,7 +11,7 @@ import { BODIES, FIRMAMENT_RADIUS, MAGNUS, serpentStars } from '../cosmos/mundus
 import type { PlaneWorld } from '../worlds/planeWorld';
 import { GROUND_CENTRE, GROUND_RADIUS, type WorldManager } from '../worlds/manager';
 import { planeByName } from '../worlds/registry';
-import { NIRN, NIRN_ATMO_TOP, NIRN_SCALE_HEIGHT, TOWERS, type NirnTextures, lonLatToDir, towerAlignment } from '../worlds/nirn';
+import { NIRN, NIRN_ATMO_TOP, NIRN_SCALE_HEIGHT, TOWERS, TOWER_NEEDLE, type NirnTextures, lonLatToDir, towerAlignment } from '../worlds/nirn';
 import nirnChunk from '../shaders/nirn.glsl?raw';
 import nirnTerrainSource from '../shaders/nirnTerrain.glsl?raw';
 import { loadShader } from '../shaders/loader';
@@ -78,6 +78,7 @@ export class World {
       uNirnAlbedo: { value: null },
       uTowerDir: { value: TOWERS.map((t) => new THREE.Vector3(...lonLatToDir(t.lon, t.lat))) },
       uTowerGlow: { value: TOWERS.map(() => 0) },
+      uTowerNeedle: { value: TOWERS.map((t) => (t.sunken ? 0 : TOWER_NEEDLE)) },
       uEyeN: { value: new THREE.Vector3() },
       uNirnHeight: { value: null },
       uNirnColor: { value: null },

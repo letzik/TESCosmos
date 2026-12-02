@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { distance } from '../math/vec';
-import { NIRN, TOWERS, dirToLonLat, lonLatToDir, nirnSample, towerAlignment } from './nirn';
+import { NIRN, TOWERS, dirToLonLat, dirToMapCell, lonLatToDir, mapCellToDir, mapCellToLonLat, nirnSample, towerAlignment } from './nirn';
 
 describe('Nirn, the finite ball', () => {
   it('has the eight Towers on land at their lore sites, Orichalc drowned with Yokuda', () => {
@@ -13,11 +13,24 @@ describe('Nirn, the finite ball', () => {
   });
 
   it('places Tamriel at the centre of the map with seas around, and the other continents', () => {
-    expect(nirnSample(0, 5).height).toBeGreaterThan(0); // the Heartland
+    expect(nirnSample(0, 12).height).toBeGreaterThan(0); // the Heartland
     expect(nirnSample(0, 63).height).toBeGreaterThan(0); // Atmora
     expect(nirnSample(70, 10).height).toBeGreaterThan(0); // Akavir
-    expect(nirnSample(-40, 0).height).toBeLessThan(0); // the Abecean Sea, towards Yokuda
+    expect(nirnSample(-45, 5).height).toBeLessThan(0); // the Abecean Sea, towards Yokuda
     expect(nirnSample(160, -30).height).toBeLessThan(0); // open ocean
+  });
+
+  it('follows the traced map of Tamriel: provinces on land, its bays and seas under water', () => {
+    const at = (x: number, y: number) => nirnSample(...mapCellToLonLat(x, y)).height;
+    // Land: Skyrim, Cyrodiil, Vvardenfell, Summerset, Valenwood, Elsweyr, Black Marsh, Solstheim.
+    for (const [x, y] of [[115, 70], [120, 120], [176, 90], [36, 168], [92, 165], [125, 165], [180, 150], [153, 55]]) {
+      expect(at(x, y)).toBeGreaterThan(0);
+    }
+    // Sea: the Iliac Bay, Topal Bay, the strait between Summerset and Valenwood, the Sea of Ghosts.
+    for (const [x, y] of [[36, 90], [142, 180], [64, 160], [120, 40]]) expect(at(x, y)).toBeLessThan(0);
+    const [x, y] = dirToMapCell(mapCellToDir(40.5, 170.25));
+    expect(x).toBeCloseTo(40.5, 9);
+    expect(y).toBeCloseTo(170.25, 9);
   });
 
   it('round-trips longitude/latitude and turns with its own day', () => {

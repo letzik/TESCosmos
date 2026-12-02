@@ -10,8 +10,34 @@ uniform float uNirnHs;
 
 const vec3 NIRN_BETA = vec3(5.8e-3, 13.5e-3, 33.1e-3) * 0.45;
 
+#ifndef AUR_TOWERS
+#define AUR_TOWERS
+uniform vec3 uTowerDir[8];   // Nirn-local unit directions of the Towers
+uniform float uTowerGlow[8]; // 0..1: how close each Tower's plane stands to its zenith
+// Glow of the Towers whose plane stands overhead (their spoke "lit"), seen at Nirn-local dir.
+vec3 towerGlow(vec3 dir, float angPix) {
+  vec3 g = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    float a = acos(clamp(dot(dir, uTowerDir[i]), -1.0, 1.0));
+    float w = max(0.004, angPix * 1.5);
+    g += vec3(1.0, 0.82, 0.5) * (0.15 + 2.5 * uTowerGlow[i]) * exp(-(a * a) / (w * w));
+  }
+  return g;
+}
+#endif
+
+// The Towers' needles are too slender for the 1024x512 bake, so they are added analytically,
+// with the same profile as nirnSample on the CPU: h += height * exp(-30 d^2), d the chord in degrees.
+uniform float uTowerNeedle[8]; // needle height per Tower (0 for sunken Orichalc)
+const float TOWER_K = 30.0 * (180.0 / AUR_PI) * (180.0 / AUR_PI);
+
 float nirnHeight(vec3 dir) {
-  return textureLod(uNirnHeight, equirectUV(dir), 0.0).r;
+  float h = textureLod(uNirnHeight, equirectUV(dir), 0.0).r;
+  for (int i = 0; i < 8; i++) {
+    vec3 c = dir - uTowerDir[i];
+    h += uTowerNeedle[i] * exp(-TOWER_K * dot(c, c));
+  }
+  return h;
 }
 
 // Ray (origin o, unit d) against a sphere of radius r at the origin: (near, far), or (-1, -1).
@@ -47,18 +73,3 @@ vec3 nirnAtmosphere(vec3 o, vec3 d, float t0, float t1, int N, out vec3 T) {
   return ins;
 }
 
-#ifndef AUR_TOWERS
-#define AUR_TOWERS
-uniform vec3 uTowerDir[8];   // Nirn-local unit directions of the Towers
-uniform float uTowerGlow[8]; // 0..1: how close each Tower's plane stands to its zenith
-// Glow of the Towers whose plane stands overhead (their spoke "lit"), seen at Nirn-local dir.
-vec3 towerGlow(vec3 dir, float angPix) {
-  vec3 g = vec3(0.0);
-  for (int i = 0; i < 8; i++) {
-    float a = acos(clamp(dot(dir, uTowerDir[i]), -1.0, 1.0));
-    float w = max(0.004, angPix * 1.5);
-    g += vec3(1.0, 0.82, 0.5) * (0.15 + 2.5 * uTowerGlow[i]) * exp(-(a * a) / (w * w));
-  }
-  return g;
-}
-#endif
