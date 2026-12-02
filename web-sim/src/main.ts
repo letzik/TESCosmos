@@ -12,6 +12,8 @@ import { Unfolding } from './math/unfold';
 import { type Vec3, add, normalize, scale, sub } from './math/vec';
 import { SpaceAView } from './scenes/spaceA';
 import { SpaceBView } from './scenes/spaceB';
+import { SpaceNView } from './scenes/spaceN';
+import { NIRN, TOWERS, bakeNirn, lonLatToDir, nirnSample } from './worlds/nirn';
 import { World } from './scenes/world';
 import { BODIES, FIRMAMENT_RADIUS } from './cosmos/mundus';
 import { WorldManager } from './worlds/manager';
@@ -47,7 +49,10 @@ async function startSimulation(): Promise<void> {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
-  const world = new World(cosmo, tex, worlds);
+  const nirnTex = bakeNirn();
+  console.info(`[aurbis] charted Nirn in ${nirnTex.bakeMs.toFixed(0)} ms`);
+  const world = new World(cosmo, tex, worlds, nirnTex);
+  const viewN = new SpaceNView(world);
   world.setTerrain(julianos);
   const activate = (p: PlaneWorld) => {
     worlds.active = p;
@@ -108,6 +113,26 @@ async function startSimulation(): Promise<void> {
       make: () => ({ name: 'On Secunda', space: 'B', eye: [60, moonGround('Secunda') + 25, 80], lookAt: [-600, moonGround('Secunda') + 80, 500] }),
     },
     {
+      name: 'Nirn',
+      make: () => ({ name: 'Nirn', space: 'N', eye: scale(lonLatToDir(2, 12), 1650), lookAt: [0, 0, 0], up: [0, 1, 0] }),
+    },
+    {
+      name: 'White-Gold',
+      make: () => {
+        const site = TOWERS.find((t) => t.tower === 'White-Gold')!;
+        const at = (lon: number, lat: number, up: number) => scale(lonLatToDir(lon, lat), 1000 + Math.max(nirnSample(lon, lat).height, 0) + up);
+        return { name: 'White-Gold', space: 'N', eye: at(site.lon + 0.9, site.lat - 0.5, 1.2), lookAt: at(site.lon, site.lat, 3), up: lonLatToDir(site.lon, site.lat) };
+      },
+    },
+    {
+      name: 'Throat of the World',
+      make: () => {
+        const site = TOWERS.find((t) => t.tower === 'Snow Throat')!;
+        const at = (lon: number, lat: number, up: number) => scale(lonLatToDir(lon, lat), 1000 + Math.max(nirnSample(lon, lat).height, 0) + up);
+        return { name: 'Throat of the World', space: 'N', eye: at(site.lon - 2.5, site.lat - 2, 3), lookAt: at(site.lon, site.lat, 4), up: lonLatToDir(site.lon, site.lat) };
+      },
+    },
+    {
       // The Wheel from its axis: the hub Nirn, the eight spokes, Oblivion between, the rim.
       name: 'The Wheel',
       wheel: true,
@@ -160,7 +185,7 @@ async function startSimulation(): Promise<void> {
     const plane = planeByName(def.plane ?? 'Julianos')!;
     const preview = def.make;
     let b = preview();
-    if (b.space !== 'M') {
+    if (b.space === 'A' || b.space === 'B') {
       if (plane.anchored) {
         plane.resetAnchor();
         worlds.rebakeAlbedo(plane);
@@ -210,7 +235,15 @@ async function startSimulation(): Promise<void> {
   if (import.meta.env.DEV) Object.assign(window, { aurbis: { flight, cosmo, unfold, world, day } });
   const chart = new StarChartOverlay();
   flight.onCross = (space) =>
-    hud.flash(space === 'B' ? 'Crossed the horizon → Space B' : space === 'M' ? 'Left Julianos → Mundus frame' : 'Back over Julianos → Space A');
+    hud.flash(
+      space === 'B'
+        ? 'Crossed the horizon → Space B'
+        : space === 'M'
+          ? 'Into the Void → Mundus frame'
+          : space === 'N'
+            ? 'Nirn, the finite ball'
+            : `Over ${worlds.active.name} → Space A`,
+    );
 
   // Targeting: T picks the star-hole nearest the crosshair, G flies there, X clears.
   const viewDirM = (): Vec3 => {
@@ -252,11 +285,12 @@ async function startSimulation(): Promise<void> {
 
     flight.update(dt);
     day.update(dt);
-    const active = worlds.active;
     const total = day.totalHours;
-    world.setSky(active, total);
     const pose = flight.renderPose();
-    // Sky origin: the eye (A / M) or Phi^-1(eye) (B), in Julianos-local A and in the Mundus frame.
+    // The frame everything is placed in: Nirn's (N) or the active plane's (A, B, M).
+    const active = pose.space === 'N' ? NIRN : worlds.active;
+    world.setSky(active, total);
+    // Sky origin: the eye (A / M / N) or Phi^-1(eye) (B), in the frame and in the Mundus frame.
     const originA: Vec3 = pose.space === 'B' ? cosmo.toA(pose.eye) : pose.eye;
     const originM: Vec3 = flight.space === 'M' ? flight.eye : active.fromLocal(originA, total);
     world.setFirmament(originM, visibleHoles(originM, HOLE_COUNT, flight.target ?? undefined), now / 1000);
@@ -268,7 +302,11 @@ async function startSimulation(): Promise<void> {
     let lens = 0;
     let rEff = Infinity;
     let lambda: number;
-    if (pose.space === 'A') {
+    if (pose.space === 'N') {
+      viewN.update(pose.eye, pose.orientation, drawH);
+      u = 0;
+      lambda = 1;
+    } else if (pose.space === 'A') {
       const s = unfold.state(pose.eye);
       viewA.update(s, pose.orientation, drawH);
       u = s.u;
@@ -303,6 +341,11 @@ async function startSimulation(): Promise<void> {
           }
         : null,
       (pM) => dirTo(active.toLocal(pM, total)),
+      (towerName) => {
+        const tw = TOWERS.find((x) => x.tower === towerName)!;
+        const r = 1000 + Math.max(nirnSample(tw.lon, tw.lat).height, 0);
+        return { at: NIRN.fromLocal(scale(lonLatToDir(tw.lon, tw.lat), r), total), lit: world.towerGlow(towerName) };
+      },
     );
 
     hud.setAuto(flight.auto);

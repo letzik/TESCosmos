@@ -26,6 +26,22 @@ uniform highp sampler2DArray uAlbedo;
 uniform vec3 uBodyC2[BODY_COUNT];   // secondary colour
 uniform vec3 uBodySun[BODY_COUNT];  // unit direction from the body to Magnus (local)
 uniform vec3 uSerpent[7];           // unstar directions (Mundus frame)
+uniform sampler2D uNirnAlbedo;      // Nirn's equirectangular colour map (M13)
+#ifndef AUR_TOWERS
+#define AUR_TOWERS
+uniform vec3 uTowerDir[8];   // Nirn-local unit directions of the Towers
+uniform float uTowerGlow[8]; // 0..1: how close each Tower's plane stands to its zenith
+// Glow of the Towers whose plane stands overhead (their spoke "lit"), seen at Nirn-local dir.
+vec3 towerGlow(vec3 dir, float angPix) {
+  vec3 g = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    float a = acos(clamp(dot(dir, uTowerDir[i]), -1.0, 1.0));
+    float w = max(0.004, angPix * 1.5);
+    g += vec3(1.0, 0.82, 0.5) * (0.15 + 2.5 * uTowerGlow[i]) * exp(-(a * a) / (w * w));
+  }
+  return g;
+}
+#endif
 
 // Firmament seen from the sky origin (the eye in Space A / M, Phi^-1(eye) in Space B), set on the
 // CPU in float64: uSkyOriginM (Mundus frame) and uSkyQ = R_F^2 - |origin|^2 (> 0 inside).
@@ -75,15 +91,12 @@ vec4 body(vec3 rd, vec3 c, float r, int i) {
   float seed = float(i) * 3.7;
 
   if (style < 0.5) {
-    // Nirn: oceans, continents, clouds, blue limb.
-    vec3 q = n * 3.0;
-    float land = smoothstep(0.5, 0.56, fbm3(q + 2.0));
-    vec3 ground = mix(vec3(0.12, 0.28, 0.1), col2, fbm3(q * 2.0));
-    vec3 surf = mix(vec3(0.02, 0.08, 0.22), ground, land);
-    float cloud = smoothstep(0.52, 0.8, fbm3(n * 5.0 + 9.0));
-    surf = mix(surf, vec3(0.9), cloud * 0.8);
+    // Nirn (M13): its baked map in its own turning frame, the Towers glowing when aligned.
+    vec3 nl0 = normalize(uBodyRot[i] * n);
+    vec3 surf = pow(max(texture(uNirnAlbedo, equirectUV(nl0)).rgb, vec3(1e-4)), vec3(2.2));
     vec3 col = surf * (nl * SUN_COLOR + 0.002);
     col += vec3(0.25, 0.45, 1.0) * powSafe(1.0 - max(dot(n, -rd), 0.0), 3.0) * nl * 0.8;
+    col += towerGlow(nl0, uPixelAngle * t / r) * 0.5;
     return vec4(col, t);
   }
   if (style > 0.5 && style < 1.5 || style > 2.5) {

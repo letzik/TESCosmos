@@ -37,6 +37,8 @@ export class SpaceBView {
     const u = w.shared;
     w.background.material = this.material;
     w.terrainUniforms.uClip.value = 0;
+    w.terrain.visible = true;
+    w.nirnTerrain.visible = false;
 
     // Identity unfolding: render positions are b - eye_B.
     u.uBEye.value.set(...eyeB);

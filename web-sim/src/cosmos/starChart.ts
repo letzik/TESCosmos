@@ -130,6 +130,7 @@ export class StarChartOverlay {
     bodyDir: (name: string) => Vec3 | null,
     target: { dir: Vec3; label: string } | null = null,
     pointDir: ((pM: Vec3) => Vec3 | null) | null = null,
+    towers: ((tower: string) => { at: Vec3; lit: number }) | null = null,
   ): void {
     if (!this.visible && !target && !this.wheel && !this.dirty) return;
     this.dirty = false;
@@ -169,7 +170,7 @@ export class StarChartOverlay {
         ctx.fillText(target.label, p[0], p[1] + r + 14 * dpr);
       }
     }
-    if (this.wheel && pointDir) this.drawWheel(ctx, project, pointDir, dpr);
+    if (this.wheel && pointDir) this.drawWheel(ctx, project, pointDir, dpr, towers);
     if (!this.visible) return;
     for (const c of CONSTELLATIONS) {
       const pts = c.stars.map((s) => project(toRender(s.dir)));
@@ -198,7 +199,13 @@ export class StarChartOverlay {
     }
   }
   /** Tower-sight: spokes (Nirn to the Aedric planes, labelled with their Towers), Oblivion's Princes, the rim. */
-  private drawWheel(ctx: CanvasRenderingContext2D, project: Project, pointDir: (pM: Vec3) => Vec3 | null, dpr: number): void {
+  private drawWheel(
+    ctx: CanvasRenderingContext2D,
+    project: Project,
+    pointDir: (pM: Vec3) => Vec3 | null,
+    dpr: number,
+    towers: ((tower: string) => { at: Vec3; lit: number }) | null,
+  ): void {
     const at = (pM: Vec3) => {
       const d = pointDir(pM);
       return d ? project(d) : null;
@@ -207,20 +214,32 @@ export class StarChartOverlay {
     const t = performance.now() / 1000;
     ctx.font = `${11 * dpr}px ui-sans-serif, system-ui, sans-serif`;
     ctx.textAlign = 'center';
-    // Spokes: Nirn (the hub) to each Aedric plane, labelled with its Tower.
+    // Spokes: from each Tower on Nirn (the hub) to its Aedric plane. A spoke is lit when its
+    // plane stands near the Tower's zenith.
     for (const s of SPOKES) {
       const b = BODIES.find((x) => x.name === s.plane)!;
-      const flicker = s.broken ? 0.25 + 0.35 * Math.max(0, Math.sin(t * 7.3) * Math.sin(t * 2.1 + 1)) : 0.6;
-      ctx.strokeStyle = `rgba(255, 205, 120, ${flicker})`;
-      ctx.lineWidth = 1.4 * dpr;
+      const tw = towers ? towers(s.tower) : { at: nirn, lit: 0 };
+      const a = tw.at;
+      const flicker = s.broken ? 0.25 + 0.35 * Math.max(0, Math.sin(t * 7.3) * Math.sin(t * 2.1 + 1)) : 0.55;
+      const alpha = Math.min(1, flicker + tw.lit * 0.45);
+      ctx.strokeStyle = tw.lit > 0.05 ? `rgba(255, 240, 180, ${alpha})` : `rgba(255, 205, 120, ${alpha})`;
+      ctx.lineWidth = (1.4 + tw.lit * 2.2) * dpr;
       if (s.broken) ctx.setLineDash([6 * dpr, 7 * dpr]);
-      const pts = Array.from({ length: 33 }, (_, i) => at([b.position[0] * (i / 32), b.position[1] * (i / 32), b.position[2] * (i / 32)]));
+      const pts = Array.from({ length: 33 }, (_, i) => {
+        const k = i / 32;
+        return at([a[0] + (b.position[0] - a[0]) * k, a[1] + (b.position[1] - a[1]) * k, a[2] + (b.position[2] - a[2]) * k]);
+      });
       polyline(ctx, pts);
       ctx.setLineDash([]);
-      const mid = at([b.position[0] * 0.62, b.position[1] * 0.62, b.position[2] * 0.62]);
+      const mid = at([a[0] + (b.position[0] - a[0]) * 0.62, a[1] + (b.position[1] - a[1]) * 0.62, a[2] + (b.position[2] - a[2]) * 0.62]);
       if (mid) {
         ctx.fillStyle = `rgba(255, 220, 160, ${s.broken ? flicker + 0.2 : 0.9})`;
-        ctx.fillText(`${s.tower} ↔ ${s.plane}`, mid[0], mid[1] - 6 * dpr);
+        ctx.fillText(`${s.tower} ↔ ${s.plane}${tw.lit > 0.05 ? ' ✦' : ''}`, mid[0], mid[1] - 6 * dpr);
+      }
+      const foot = at(a);
+      if (foot && towers) {
+        ctx.fillStyle = 'rgba(255, 230, 170, 0.85)';
+        ctx.fillText(s.tower, foot[0], foot[1] + 14 * dpr);
       }
     }
     // Oblivion: the Princes in the spaces between the spokes.

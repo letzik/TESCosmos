@@ -38,6 +38,8 @@ export class SpaceAView {
     const u = w.shared;
     w.background.material = this.material;
     w.terrainUniforms.uClip.value = 1;
+    w.terrain.visible = true;
+    w.nirnTerrain.visible = false;
 
     u.uBEye.value.set(...s.bEye);
     u.uBeta.value.set(...s.beta);

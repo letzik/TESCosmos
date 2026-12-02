@@ -14,15 +14,19 @@ import * as THREE from 'three';
 import { type CatalogueStar, holeApproachPoint, holeOf } from '../cosmos/catalogue';
 import { Acclimation, constrain, nearestSurface, slipstreamDepth } from '../cosmos/voyage';
 import type { Cosmology } from '../math/cosmology';
-import { type Vec3, add, length, normalize, scale, sub } from '../math/vec';
+import { type Vec3, add, distance, length, normalize, scale, sub } from '../math/vec';
 import type { WorldManager } from '../worlds/manager';
+import { NIRN, NIRN_RADIUS_CANON, dirToLonLat, nirnSample } from '../worlds/nirn';
 import type { PlaneWorld } from '../worlds/planeWorld';
 import { type Pose, type SpaceId, settle } from './crossing';
 
-export type FlightSpace = SpaceId | 'M';
+export type FlightSpace = SpaceId | 'M' | 'N';
 
 /** Beyond this distance from the active plane (canonical units) the voyage continues in the Mundus frame. */
 export const VOYAGE_RADIUS = 30000;
+/** Nirn hands over within 8 radii and back beyond 10 (canonical units: 10000). */
+export const NIRN_ACTIVATION = 8;
+export const NIRN_LEAVE = 10;
 
 export interface Bookmark {
   readonly name: string;
@@ -99,6 +103,7 @@ export class FlightController {
   /** Signed distance to the horizon in the current space (negative = Space B depth); in M, to the nearest surface. */
   get horizonDistance(): number {
     if (this.space === 'M') return nearestSurface(this.eye).distance;
+    if (this.space === 'N') return length(this.eye) - NIRN_RADIUS_CANON;
     return this.space === 'A' ? this.cosmo.horizonDistance(this.eye) : this.eye[1] - this.cosmo.skyHeight;
   }
 
@@ -106,12 +111,13 @@ export class FlightController {
   get eyeM(): Vec3 {
     const t = this.opts.clock();
     if (this.space === 'M') return this.eye;
+    if (this.space === 'N') return NIRN.fromLocal(this.eye, t);
     const a = this.space === 'A' ? this.eye : this.cosmo.toA(this.eye);
     return this.opts.worlds.active.fromLocal(a, t);
   }
 
   /** Render pose in Julianos-local Space A / Space B: what the views consume. */
-  renderPose(): { space: SpaceId; eye: Vec3; orientation: THREE.Quaternion } {
+  renderPose(): { space: SpaceId | 'N'; eye: Vec3; orientation: THREE.Quaternion } {
     if (this.space !== 'M') return { space: this.space, eye: this.eye, orientation: this.orientation };
     const t = this.opts.clock();
     const p = this.opts.worlds.active;
@@ -156,6 +162,10 @@ export class FlightController {
 
   /** Scripted descent: orbit -> pole -> through the horizon -> above the landing site, look at the sky. */
   private updateAuto(dt: number): void {
+    if (this.space === 'N' || this.space === 'M') {
+      this.auto = false;
+      return;
+    }
     const k = 1 - Math.exp(-dt / 2.2);
     if (this.space === 'A') {
       const target: Vec3 = [0, this.cosmo.R - 5, 0];
@@ -192,8 +202,8 @@ export class FlightController {
       this.slerpTowards([0, 1, 0], [0, 0, -1], dt);
       return;
     }
-    if (this.space === 'A') {
-      const goal = this.opts.worlds.active.toLocal(goalM, t);
+    if (this.space === 'A' || this.space === 'N') {
+      const goal = (this.space === 'N' ? NIRN : this.opts.worlds.active).toLocal(goalM, t);
       const out = normalize(this.eye);
       const toGoal = normalize(sub(goal, this.eye));
       // Climb away from the planet first so the straight line never cuts through it.
@@ -220,35 +230,22 @@ export class FlightController {
     this.orientation.slerp(target, 1 - Math.exp(-dt * 1.5));
   }
 
+  /** The frame a space lives in: the active plane (A/B), Nirn (N), or none (M). */
+  private frameOf(space: FlightSpace): PlaneWorld | null {
+    if (space === 'A' || space === 'B') return this.opts.worlds.active;
+    if (space === 'N') return NIRN;
+    return null;
+  }
+
+  /** Distance from a world's centre in units of its activation radius (Nirn: 8 radii). */
+  private ratio(w: PlaneWorld, pM: Vec3): number {
+    return distance(pM, w.def.centreM) / (w === NIRN ? NIRN_ACTIVATION * w.def.radius : w.activationRadius);
+  }
+
   /** Moves the eye, applying collisions and every crossing / change of frame. */
   moveTo(p: Vec3): void {
-    if (this.space === 'M') {
-      const enter = this.opts.worlds.planeToEnter(p);
-      if (enter) {
-        // Hand over to the plane: an exact similarity (its centre, scale and spin).
-        const t = this.opts.clock();
-        this.opts.worlds.active = enter;
-        this.opts.onActivate(enter);
-        this.space = 'A';
-        this.eye = enter.toLocal(p, t);
-        this.orientation.premultiply(enter.spinQuaternion(t));
-        this.onCross?.('A');
-      } else {
-        this.eye = constrain(p, this.acclimation);
-      }
-      return;
-    }
-    if (this.space === 'A' && length(p) > VOYAGE_RADIUS) {
-      const t = this.opts.clock();
-      const active = this.opts.worlds.active;
-      this.space = 'M';
-      this.eye = active.fromLocal(p, t);
-      this.orientation.premultiply(active.spinQuaternion(t).invert());
-      this.onCross?.('M');
-      return;
-    }
-    let eye = p;
     if (this.space === 'B') {
+      let eye = p;
       const floor = this.opts.ground(eye[0], eye[2]) + 1.5;
       if (eye[1] < floor) eye = [eye[0], floor, eye[2]];
       if (eye[1] > this.cosmo.skyHeight && this.opts.onLeavePlane) {
@@ -256,8 +253,67 @@ export class FlightController {
         eye = r.eyeB;
         this.orientation.copy(r.orientation);
       }
+      this.settleAB(eye);
+      return;
     }
-    const pose: Pose = { space: this.space, eye, orientation: this.orientation };
+
+    // A, N, M: which world should hold the voyager? (Planes and Nirn, by activation ratio.)
+    const t = this.opts.clock();
+    const cur = this.frameOf(this.space);
+    const pM = cur ? cur.fromLocal(p, t) : p;
+    const curRatio = cur ? this.ratio(cur, pM) : Infinity;
+    let best: PlaneWorld | null = this.opts.worlds.planeToEnter(pM);
+    let bestRatio = best ? this.ratio(best, pM) : Infinity;
+    const nirnRatio = this.ratio(NIRN, pM);
+    if (nirnRatio < 1 && nirnRatio < bestRatio) {
+      best = NIRN;
+      bestRatio = nirnRatio;
+    }
+    if (best && best !== cur && bestRatio < 0.8 * curRatio) {
+      this.switchTo(best, pM, cur, t);
+      return;
+    }
+    if (cur && curRatio > (cur === NIRN ? NIRN_LEAVE / NIRN_ACTIVATION : VOYAGE_RADIUS / (cur.activationRadius / cur.sigma))) {
+      this.space = 'M';
+      this.eye = pM;
+      this.orientation.premultiply(cur.spinQuaternion(t).invert());
+      this.onCross?.('M');
+      return;
+    }
+    if (this.space === 'M') {
+      this.eye = constrain(p, this.acclimation);
+      return;
+    }
+    if (this.space === 'N') {
+      // The ground of the finite ball.
+      const r = length(p);
+      const [lon, lat] = dirToLonLat(scale(p, 1 / r));
+      const floor = NIRN_RADIUS_CANON + Math.max(nirnSample(lon, lat).height, 0) + 1.5;
+      this.eye = r < floor ? scale(p, floor / r) : p;
+      return;
+    }
+    this.settleAB(p);
+  }
+
+  /** Hand over to another world: an exact similarity (centre, scale, spin). */
+  private switchTo(w: PlaneWorld, pM: Vec3, from: PlaneWorld | null, t: number): void {
+    if (from) this.orientation.premultiply(from.spinQuaternion(t).invert());
+    this.orientation.premultiply(w.spinQuaternion(t));
+    this.eye = w.toLocal(pM, t);
+    if (w === NIRN) {
+      this.space = 'N';
+      this.onCross?.('N');
+      return;
+    }
+    this.opts.worlds.active = w;
+    this.opts.onActivate(w);
+    this.space = 'A';
+    this.onCross?.('A');
+  }
+
+  /** The A <-> B crossing of the active plane (Phi). */
+  private settleAB(eye: Vec3): void {
+    const pose: Pose = { space: this.space as SpaceId, eye, orientation: this.orientation };
     const next = settle(this.cosmo, pose);
     if (next.space !== this.space) {
       this.space = next.space;

@@ -101,3 +101,72 @@ export function smoothstep(e0: number, e1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 export const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+
+// ---- 3D gradient noise (for spheres: no projection stripes). Same portability rules. ----------
+
+const G3: readonly (readonly [number, number, number])[] = [
+  [1, 1, 0], [-1, 1, 0], [1, -1, 0], [-1, -1, 0],
+  [1, 0, 1], [-1, 0, 1], [1, 0, -1], [-1, 0, -1],
+  [0, 1, 1], [0, -1, 1], [0, 1, -1], [0, -1, -1],
+  [1, 1, 0], [-1, 1, 0], [0, -1, 1], [0, -1, -1],
+];
+
+function hash3i(ix: number, iy: number, iz: number, seed: number): number {
+  return hash2i(ix ^ Math.imul(iz | 0, 0x2c1b3c6d), iy, seed);
+}
+
+function grad3(ix: number, iy: number, iz: number, seed: number, dx: number, dy: number, dz: number): number {
+  const g = G3[hash3i(ix, iy, iz, seed) & 15];
+  return g[0] * dx + g[1] * dy + g[2] * dz;
+}
+
+/** 3D gradient noise in roughly [-1, 1]. */
+export function noise3(x: number, y: number, z: number, seed: number): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const z0 = Math.floor(z);
+  const fx = x - x0;
+  const fy = y - y0;
+  const fz = z - z0;
+  const u = fade(fx);
+  const v = fade(fy);
+  const w = fade(fz);
+  const lerp = (a: number, b: number, t: number) => a + t * (b - a);
+  const x00 = lerp(grad3(x0, y0, z0, seed, fx, fy, fz), grad3(x0 + 1, y0, z0, seed, fx - 1, fy, fz), u);
+  const x10 = lerp(grad3(x0, y0 + 1, z0, seed, fx, fy - 1, fz), grad3(x0 + 1, y0 + 1, z0, seed, fx - 1, fy - 1, fz), u);
+  const x01 = lerp(grad3(x0, y0, z0 + 1, seed, fx, fy, fz - 1), grad3(x0 + 1, y0, z0 + 1, seed, fx - 1, fy, fz - 1), u);
+  const x11 = lerp(grad3(x0, y0 + 1, z0 + 1, seed, fx, fy - 1, fz - 1), grad3(x0 + 1, y0 + 1, z0 + 1, seed, fx - 1, fy - 1, fz - 1), u);
+  return lerp(lerp(x00, x10, v), lerp(x01, x11, v), w);
+}
+
+export function fbm3(x: number, y: number, z: number, octaves: number, seed: number): number {
+  let sum = 0;
+  let amp = 1;
+  let norm = 0;
+  let f = 1;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * noise3(x * f + i * 17.17, y * f - i * 9.31, z * f + i * 5.07, seed + i * 1013);
+    norm += amp;
+    amp *= 0.5;
+    f *= 2.03;
+  }
+  return sum / norm;
+}
+
+export function ridged3(x: number, y: number, z: number, octaves: number, seed: number): number {
+  let sum = 0;
+  let amp = 1;
+  let norm = 0;
+  let f = 1;
+  let weight = 1;
+  for (let i = 0; i < octaves; i++) {
+    let n = 1 - Math.abs(noise3(x * f + i * 17.17, y * f - i * 9.31, z * f + i * 5.07, seed + i * 1013));
+    n *= n * weight;
+    weight = Math.min(1, Math.max(0, n * 2));
+    sum += amp * n;
+    norm += amp;
+    amp *= 0.5;
+    f *= 2.03;
+  }
+  return sum / norm;
+}

@@ -6,8 +6,8 @@ export interface ShaderPair {
   readonly fragmentShader: string;
 }
 
-/** extras: additional GLSL chunks appended after the common helpers in the fragment stage. */
-export function loadShader(source: string, extras: readonly string[] = []): ShaderPair {
+/** extras: additional GLSL chunks after the common helpers (fragment stage; vertex stage too if `vertexExtras`). */
+export function loadShader(source: string, extras: readonly string[] = [], vertexExtras: readonly string[] = []): ShaderPair {
   const v = source.indexOf('//#VERTEX');
   const f = source.indexOf('//#FRAGMENT');
   if (v < 0 || f < 0 || f < v) throw new Error('shader must contain //#VERTEX then //#FRAGMENT');
@@ -19,5 +19,5 @@ export function loadShader(source: string, extras: readonly string[] = []): Shad
     const lib = [common, ...chunks].join('\n');
     return body.includes(marker) ? body.replace(marker, `${marker}\n${lib}`) : `${lib}\n${body}`;
   };
-  return { vertexShader: withCommon(vertex, []), fragmentShader: withCommon(fragment, extras) };
+  return { vertexShader: withCommon(vertex, vertexExtras), fragmentShader: withCommon(fragment, extras) };
 }

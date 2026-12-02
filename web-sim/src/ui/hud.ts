@@ -1,7 +1,7 @@
 // Collapsible telemetry HUD, observation bookmarks, auto-traverse toggle and touch controls.
 
 export interface Telemetry {
-  space: 'A' | 'B' | 'M';
+  space: 'A' | 'B' | 'M' | 'N';
   d: number;
   u: number;
   rEff: number;
@@ -131,7 +131,8 @@ export class Hud {
 
   update(t: Telemetry): void {
     const r = this.rows;
-    r.space.textContent = t.space === 'A' ? `A · ${t.plane} orbit` : t.space === 'M' ? 'M · Mundus void' : `B · ${t.plane}`;
+    r.space.textContent =
+      t.space === 'A' ? `A · ${t.plane} orbit` : t.space === 'M' ? 'M · Mundus void' : t.space === 'N' ? 'N · Nirn' : `B · ${t.plane}`;
     r.space.dataset.space = t.space;
     r.d.textContent = fmt(t.d, 2);
     r.u.textContent = t.u.toFixed(4);
