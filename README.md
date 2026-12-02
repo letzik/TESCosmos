@@ -10,8 +10,6 @@ In Aurbis a planet is not a solid ball. It is a compact spherical projection of 
 
 **Try it in the browser:** https://letzik.github.io/TESCosmos/ (WebGL2; a desktop GPU is recommended).
 
-The full scope, the math and the design decisions live in [`BRIEF.md`](BRIEF.md).
-
 ## Tracks
 
 | Track | Path | Status |
