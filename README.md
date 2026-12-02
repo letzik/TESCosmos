@@ -8,6 +8,8 @@ In Aurbis a planet is not a solid ball. It is a compact spherical projection of 
 - **Crossing.** Past the horizon the frame reverses, and you stand on the plane under an ordinary day/night sky.
 - **The sky.** Nirn, Masser, Secunda and the other god-planets hang in that sky with true parallax.
 
+**Try it in the browser:** https://letzik.github.io/TESCosmos/ (WebGL2; a desktop GPU is recommended).
+
 The full scope, the math and the design decisions live in [`BRIEF.md`](BRIEF.md).
 
 ## Tracks
